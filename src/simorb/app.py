@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import ctypes
 import os
-import queue
 import socket
 import sys
 import threading
@@ -34,7 +33,7 @@ from simorb.layered import (
     set_window_topmost,
     update_layered_image,
 )
-from simorb.renderer import TelemetryRenderer, fmt_duration
+from simorb.renderer import TelemetryRenderer, batch_eta_summary
 from simorb.settings_dialog import show_settings_dialog
 from simorb.startup import (
     create_shortcut,
@@ -137,7 +136,6 @@ class SimOrbApp:
 
         self._total_hist: deque = deque(maxlen=self.cfg.history_points)
         self._my_hist: deque = deque(maxlen=self.cfg.history_points)
-        self._snap_queue: queue.Queue[ServerSnapshot] = queue.Queue()
 
         if self._demo_mode is not None:
             th, mh = build_demo_history(self._demo_mode, points=min(48, self.cfg.history_points))
@@ -248,16 +246,18 @@ class SimOrbApp:
         self.root.after(100, self._poll_queue)
 
     def _start_collector(self) -> None:
+        # Bind callbacks to their own generation. A blocked UI only needs the latest frame.
+        self._snap_queue = deque(maxlen=1)
         if self._demo_mode is not None:
             self.collector = DemoMetricsCollector(
-                on_snapshot=self._enqueue_snapshot,
+                on_snapshot=self._snap_queue.append,
                 mode=self._demo_mode,
                 interval=self.cfg.refresh_interval,
             )
         else:
             self.collector = SSHMetricsCollector(
                 cfg=self.cfg,
-                on_snapshot=self._enqueue_snapshot,
+                on_snapshot=self._snap_queue.append,
                 credentials=self._credentials,
             )
         self.collector.start()
@@ -392,7 +392,10 @@ class SimOrbApp:
         elif vis_t - gap - card_h >= wt:
             card_t = vis_t - gap - card_h
         else:
-            card_t = max(vy0 + 6, min(vis_b + gap, vy1 - card_h - 6))
+            if wl <= vis_cx < wr and wt <= vis_t < wb:
+                card_t = max(wt + 6, min(vis_b + gap, wb - card_h - 6))
+            else:
+                card_t = max(vy0 + 6, min(vis_b + gap, vy1 - card_h - 6))
 
         if vis_cx >= (wl + wr) // 2:
             card_l = vis_r - card_w
@@ -404,25 +407,15 @@ class SimOrbApp:
 
     # ---------- Rendering & Data Loop ----------
 
-    def _enqueue_snapshot(self, snap: ServerSnapshot) -> None:
-        self._snap_queue.put(snap)
-
     def _poll_queue(self) -> None:
         if self._closed:
             return
-        updated = False
-        while True:
-            try:
-                snap = self._snap_queue.get_nowait()
-            except queue.Empty:
-                break
+        if self._snap_queue:
+            snap = self._snap_queue.popleft()
             self._snap = snap
             if snap.connected:
                 self._total_hist.append(snap.total_pct)
                 self._my_hist.append(snap.my_pct)
-            updated = True
-
-        if updated:
             self._redraw_orb()
             if self._expanded:
                 self._redraw_detail()
@@ -442,6 +435,7 @@ class SimOrbApp:
         update_layered_image(self._orb_hwnd, res.image, ox, oy, opacity=self.cfg.opacity)
 
     def _redraw_detail(self) -> None:
+        _, top, _, bottom = get_primary_work_area()
         res = self.renderer.render_detail(
             snap=self._snap,
             total_hist=self._total_hist,
@@ -451,6 +445,7 @@ class SimOrbApp:
             paused=self.collector.is_paused(),
             hover_btn=self._hover_btn,
             show_pin_btn=self.cfg.hover_expand,
+            max_height=bottom - top,
         )
         dw, dh = res.image.size
         dx, dy = self._compute_detail_pos(dw, dh)
@@ -477,7 +472,8 @@ class SimOrbApp:
             sim_part = ""
             if s.jobs_mode == "eda" and s.spectre_cnt > 0:
                 if s.batch_eta_s is not None:
-                    sim_part = f"\nSpectre×{s.spectre_cnt} | 全完约 ~{fmt_duration(s.batch_eta_s)}"
+                    scope, estimate = batch_eta_summary(s)
+                    sim_part = f"\nSpectre×{s.spectre_cnt} | {scope} · {estimate}"
                 else:
                     sim_part = f"\nSpectre×{s.spectre_cnt} 运行中"
             elif s.jobs_mode == "process" and s.total_sim_jobs > 0:

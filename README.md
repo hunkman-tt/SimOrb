@@ -2,166 +2,113 @@
 
 # SimOrb
 
-**面向 Windows 桌面的极简瓷白远程 Linux 监控悬浮球 · 原生支持 Cadence Spectre / Maestro 实时仿真进度与 ETA**
+**在 Windows 或 Linux 桌面上，随时看见 Spectre 仿真进度、预计剩余时间和服务器负载。**
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-2563EB.svg)](LICENSE)
-[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-059669.svg)](pyproject.toml)
-[![Platform: Windows 10/11](https://img.shields.io/badge/Platform-Windows%2010%2F11-0F172A.svg)](#快速开始)
-[![Zero Remote Agent](https://img.shields.io/badge/Remote-Zero%20Agent%20%7C%20Read--Only-7C3AED.svg)](#安全与只读设计)
+[![CI](https://github.com/hunkman-tt/SimOrb/actions/workflows/ci.yml/badge.svg)](https://github.com/hunkman-tt/SimOrb/actions/workflows/ci.yml)
+[![MIT](https://img.shields.io/badge/License-MIT-2563EB.svg)](LICENSE)
+[![Windows and Linux](https://img.shields.io/badge/Windows%20%7C%20Linux-x86__64-0F766E.svg)](#下载与选择)
 
-**简体中文** | [English](README_EN.md)
+**简体中文** · [English](README_EN.md) · [Linux 使用说明](scripts/linux/README.md) · [发布记录](https://github.com/hunkman-tt/SimOrb/releases)
 
-<br/>
-
-![SimOrb Showcase](docs/images/demo_hero.png)
-
-*上图由 `python -m simorb --demo` 离线演示数据渲染：左为 56×56 极简瓷白悬浮球，中为 Cadence Spectre/Maestro 仿真进度模式，右为通用 Linux / AI / HPC 活跃进程自动降级模式。*
+![悬浮球、仿真进度和通用任务面板，均为演示数据](docs/images/demo_hero.png)
 
 </div>
 
----
+在 VNC 里跑仿真，切到另一张原理图后，怎样知道上一个任务还剩多久？SimOrb 把整机 CPU 占用放进一个 56 像素的悬浮球。单击就能查看自己用了多少核、还有多少空闲、哪些任务在跑，以及仿真目前到了哪一步。
 
-## 为什么做 SimOrb？
+## 下载与选择
 
-在多人共享的大核 Linux 计算服务器（IC 仿真集群、HPC 节点、AI 训练机）上工作时，你可能经常遇到这些痛点：
-- 想知道**服务器还剩多少空闲核**，不想每次切终端敲 `htop` / `top`；
-- 想知道**自己占了多少核、别人占了多少核**，避免误判抢资源；
-- 跑 **Cadence Spectre / APS / Maestro** 长时间瞬态仿真时，想随时扫一眼**实时进度条、预计剩余时间（ETA）** 以及**是否陷入慢步长卡顿**；
-- 服务器没有 root 权限，**不能也不想安装任何服务端 Agent 或常驻守护进程**。
+**v1.1.0** 新增 Linux 原生桌面版、离线本机采集和 SSH 自动重连。两个平台均提供解压即用的便携包，使用端无需安装 Python 或管理员权限。程序界面为中文。
 
-**SimOrb** 用一根**严格只读的单条 SSH 长连接**解决以上全部问题：平时收成桌面角落里一颗 **56 × 56 px 真圆形瓷白悬浮球**，只露出整机 CPU 百分比与双色进度环；单击展开 **Frost Porcelain** 2× 超采样详情卡，一切尽在掌握。
+| 你的工作环境 | 下载 | 运行方式 |
+| --- | --- | --- |
+| 直接在 Linux 服务器或 VNC 桌面工作，Windows 与服务器隔离 | [Linux x86-64 便携包](https://github.com/hunkman-tt/SimOrb/releases/download/v1.1.0/SimOrb-1.1.0-linux-x86_64.tar.gz) | 默认监控本机，完全离线，不经过 SSH |
+| 在 Linux 登录节点上，需要看看另一台计算节点 | [Linux x86-64 便携包](https://github.com/hunkman-tt/SimOrb/releases/download/v1.1.0/SimOrb-1.1.0-linux-x86_64.tar.gz) | 从右键菜单配置目标节点的 SSH |
+| Windows 10/11 x64 能访问 Linux 服务器 | [Windows x64 便携包](https://github.com/hunkman-tt/SimOrb/releases/download/v1.1.0/SimOrb-1.1.0-windows-x86_64.zip) | Windows 悬浮球通过 SSH 显示 Linux 任务 |
 
-| 维度 | 传统 Web 面板 (哪吒 / Grafana) | 终端工具 (htop / btop) | **SimOrb** |
-| :--- | :--- | :--- | :--- |
-| 远端安装要求 | 需部署服务端 Agent / root 权限 | 需常开 SSH 终端窗口 | **零服务端安装、零 root 权限、仅需远端 `python3`** |
-| 桌面空间占用 | 需占用浏览器标签页/大窗口 | 占满半块屏幕 | **56×56 真圆形瓷白悬浮球（圆外完全透明穿透）** |
-| 共享服务器核心视角 | 偏整机维度 | 需手动按用户过滤 | **四象限一目了然：总占核 / 我的占核 / 其他负载 / 剩余空闲** |
-| Cadence EDA 深度集成 | 无 | 无 | **免侵入解析 `spectre.out`（支持 `u%/m%/n%` SI 词头）、Maestro `TB#point` 命名、混合平滑 ETA 与慢步长告警** |
-| 非 EDA 场景通用性 | 通用 | 通用 | **无 Spectre 作业时自动降级展示当前用户 Top 活跃进程（PyTorch / Python / MATLAB / 编译任务等）** |
-
----
-
-## 核心特性
-
-### 1. Frost Porcelain 极简瓷白悬浮球（Win32 `UpdateLayeredWindow` 逐像素抗锯齿）
-
-<p align="center">
-  <img src="docs/images/demo_orb_states.png" alt="SimOrb 负载分级状态" width="420"/>
-</p>
-
-- **极简信息密度**：收起态仅在球心显示整机 CPU 占用率（绿 `<40%` / 琥珀 `40–75%` / 橙 `75–90%` / 红 `>=90%`），边缘内嵌纤细双色进度环（**钴蓝 = 本账号占用**，**暖琥珀 = 其他负载**，浅银 = 空闲）。
-- **2× 全画布超采样**：文字与矢量圆环在 2× 分辨率绘制后经 Lanczos 降采样输出，在 Windows 10/11 高分屏与 96 DPI 屏上均锐利如原生。
-- **贴边吸附与系统托盘**：左键自由拖动、靠边自动吸附并记忆位置；默认不占任务栏，常驻系统托盘，右键菜单支持刷新频率、透明度、置顶、悬停展开、多服务器切换与 Windows 开机自启。
-
-### 2. 双模式任务仪表卡：EDA 仿真插件 + 通用 Linux 进程降级
-
-- **Cadence Spectre / APS / Maestro 原生插件**：
-  - 完整兼容 Spectre 23.1+ 的 SI 词头百分比（`569 u%`、`5.0 m%`、`31.1 n%`、`27.1 %`）；
-  - 自动从路径提取 Maestro `TB#point`（如 `TB_LDO_TRAN#1`）或批处理目录名；
-  - **混合平滑 ETA**：融合全程平均速率与近 90s 滑窗速率（`0.45 / 0.55`）叠加 EMA 滤波，并在进度停滞 `>=25s` 时触发**慢步长琥珀告警**与平滑衰减；
-  - 标题栏自动汇总整批作业 `全完约 ~XXm`，同时识别 `PSS / HB / DC / AC` 阶段与 `Virtuoso / Calibre` 计数。
-- **通用 Linux / AI / HPC 自动降级**：
-  - 通用任务只显示内核提供的进程名（comm），不读取命令行。离线演示使用虚构任务名。
-
-### 3. 开箱即用的浅色「连接设置」弹窗与离线 `--demo` 体验
-
-- 首次运行无配置时自动弹出 Frost Porcelain 浅色**连接设置弹窗**（右键菜单或详情卡底部「设置」按钮亦可随时打开）：
-  - 一键读取并导入本地 **`~/.ssh/config`** 主机配置；
-  - 支持 **多服务器 Profile 管理与右键秒切换**；
-  - 支持 **SSH 私钥（含加密口令）**、**SSH Agent**、**内存密码登录**；
-  - 强制校验主机密钥，未知或已变更的密钥会中止连接。
-  - 一键检测 SSH、Linux、Python 和往返延迟。
-- 内置 **`--demo` 离线动态演示模式**：无需配置服务器即可体验完整动画交互，支持在右键菜单中即时切换「EDA 仿真场景」与「通用 Linux / AI 进程场景」。
-
----
+同时下载 [SHA256SUMS.txt](https://github.com/hunkman-tt/SimOrb/releases/download/v1.1.0/SHA256SUMS.txt)，在目标机核对后再解压。隔离网络请按单位规定导入文件。SSH 只要求客户端能访问指定节点，远端已有可用的 `python3`，支持纯内网。EDA 许可、共享盘和 VNC 的网络要求由现场环境决定。
 
 ## 快速开始
 
-### 方式一：下载 Windows 免安装便携版（推荐）
+### Linux 本机与 VNC
 
-1. 从 Releases 下载并解压完整的 `SimOrb-windows-x64-portable.zip`，保留许可与源码材料。
-2. 直接双击 `SimOrb.exe` 启动（无黑窗，首次启动将自动弹出「连接设置」窗口）；
-3. 想先零风险体验界面效果？在命令行执行：
-   ```powershell
-   .\SimOrb.exe --demo
-   ```
+在目标桌面的终端中进入下载目录。选择有执行权限的新目录，保留解压后的完整文件结构。
 
-### 方式二：从源码运行（Python 3.10+）
-
-```powershell
-# 下载并解压本仓库源码后进入项目目录。
-cd SimOrb
-pip install -r requirements.txt
-
-# 1. 离线动态演示模式（默认 EDA 场景，也可加 --demo-mode general）
-$env:PYTHONPATH = "src"
-python -m simorb --demo
-
-# 2. 正常启动（首次无配置自动弹出连接设置）
-python -m simorb
+```sh
+pkg=SimOrb-1.1.0-linux-x86_64.tar.gz
+awk -v name="$pkg" '$2 == name' SHA256SUMS.txt | sha256sum -c - &&
+  tar -xzf "$pkg" &&
+  cd SimOrb &&
+  ./SimOrb --check &&
+  ./SimOrb
 ```
 
-或者以可编辑方式安装到本地环境，直接使用 `simorb` / `simorb-gui` 命令：
+首次运行默认只读本机。普通账号、X11、XKB 和可用的图形会话是必要条件。已在 CentOS 7.9、glibc 2.17 和 TigerVNC 1.8.0 上验证。无合成器时采用轮廓裁剪，可用 XEmbed 托盘时支持隐藏与唤回。没有托盘也能右键操作。缺少 XKB 的旧 TightVNC、纯终端和原生 Wayland 未获支持。详见 [兼容性、常见问题与构建方法](scripts/linux/README.md)。
+
+### Windows
+
+在下载目录打开 PowerShell，核对校验文件中同名 ZIP 的值。
 
 ```powershell
-pip install -e .
-simorb --demo
+Get-FileHash .\SimOrb-1.1.0-windows-x86_64.zip -Algorithm SHA256
+Get-Content .\SHA256SUMS.txt
 ```
 
-### 可选：按需安装 HarmonyOS Sans SC 字体
+解压后双击 `SimOrb.exe`。首次使用会打开连接设置。可从托盘唤回、创建快捷方式或按需启用登录自启。升级时先退出旧版，再解压到新目录，原有设置保存在用户配置目录。
 
-为遵守字体许可协议，本开源仓库**不包含**任何 `.ttf` 二进制文件。默认状态下 SimOrb 会优雅回退至 Windows 系统字体（`Noto Sans SC` / `微软雅黑` / `Segoe UI`）。
+### SSH 连接
 
-如果你希望在本地启用统一的等宽数字 **HarmonyOS Sans SC** 排版，可运行按需下载脚本将其直接安装到个人目录 `%APPDATA%\SimOrb\fonts\`：
+1. 先向管理员核实服务器公钥指纹，将已验证的密钥写入 `known_hosts`。自选的密钥库独立生效。
+2. 右键选择连接设置，填写主机、端口与用户名，也可以导入 `~/.ssh/config` 中的声明式配置。支持密钥、密钥口令、Agent 和运行时密码。
+3. 测试后保存并连接。一次监控一个节点。如果任务实际在调度后的计算节点，请选择获准访问的执行节点。
 
-```powershell
-python scripts/download_fonts.py
-```
+<img src="docs/images/demo_settings.png" width="720" alt="SSH 连接设置，合成示例">
 
----
+## 怎样读悬浮球和详情卡
 
-## 命令行参数
+![CPU 使用率颜色区间](docs/images/demo_orb_states.png)
 
-| 参数 | 说明 |
-| :--- | :--- |
-| `simorb` | 正常启动（单实例防重开；重复启动会唤醒已有悬浮球并展开面板） |
-| `simorb --demo` | 离线动态演示模式（独立单实例锁，不影响正在运行的正式监控） |
-| `simorb --demo --demo-mode general` | 以「通用 Linux / AI 进程」场景启动演示模式（默认为 `eda`） |
-| `simorb --config` | 启动时直接弹出「连接设置」弹窗 |
-| `simorb --profile "<名称>"` | 指定启动时激活的服务器 Profile |
-| `simorb --export-demo-shots <目录>` | 无头导出高分辨率脱敏演示截图 PNG |
-| `simorb --version` | 显示当前版本号 |
+- **悬浮球** 显示整机 CPU 百分比。蓝色表示当前账号的负载，橙色表示其他负载。单击展开或收起，拖动可吸附边缘。可以开启悬停展开并固定卡片。
+- **资源面板** 展示空闲核数、本人占核、内存、负载及近期趋势。Linux 版可在多屏之间拖动，显示器变化时会重新定位。
+- **Spectre / APS / Maestro** 识别任务和扫描点，解析瞬态仿真百分比、仿真时间及步长，处理 `u%`、`m%` 和 `n%` 等量级。进度长时间无变化时提示慢步长。估时需要积累样本，任务数和阶段变化都会影响结果。PSS 等阶段可能只显示阶段名。
+- **通用进程** 没有可展示的 EDA 任务时，列出当前账号的活跃进程、PID、线程数、占核与内存。不解析数字回归测试的 pass/fail。
 
----
+<p align="center">
+  <img src="docs/images/demo_eda_panel.png" width="46%" alt="仿真进度">
+  <img src="docs/images/demo_general_panel.png" width="46%" alt="通用进程">
+</p>
 
-## 安全与只读设计
+## 命令行与演示
 
-1. 远端 Python 以隔离模式运行，不写字节码。探测器只读系统指标和同 UID 的进程数据。EDA 通过已打开文件和工作目录查找日志，读取尾部最多 10 KiB。自定义日志名可能无法识别。
-2. 探测器遇到 EOF 或退出指令时结束，25 秒看门狗覆盖等待及采样。内核不可中断的 I/O 可能延迟退出。
-3. 密码和私钥口令仅在运行时使用，应用不将其写入配置或错误日志。修改目标或认证方式后须重新输入。
-4. 首次连接前通过可信渠道核实服务器密钥并写入 `~/.ssh/known_hosts`。自选文件独立生效。旧版宽松配置自动迁移到严格模式。SSH 配置导入只读取声明式字段，忽略 Match、Include 及执行指令。
+以下示例使用 Linux 的 `./SimOrb`。Windows 改用 `.\SimOrb.exe`，源码模式使用 `python -m simorb`。
 
----
+| 参数 | 行为 |
+| --- | --- |
+| `--demo`、`--demo --demo-mode general` | 使用合成的仿真或通用任务，离线体验，无需连接 |
+| `--config`、`--profile "Lab"` | 打开连接设置或选择已保存配置 |
+| `--local`、`--ssh`、`--check` | 仅 Linux，分别用于本机、已选远端和自检 |
+| `--export-demo-shots shots`、`--version` | 导出演示截图或查询版本 |
+| `--licenses` | 查看 Windows 便携版内嵌许可证 |
 
-## 开发、测试与本地打包
+## 隐私与连接策略
 
-```powershell
-# 安装开发与打包依赖
+- 仅读取系统汇总指标及当前 Unix UID 的进程，共用同一账号的人无法区分。只读探针通过标准输入接收固定源码，不安装后台服务。远端需 Python 3.6+，建议使用仍受维护的版本。探针收到退出指令、输入关闭或空闲 25 秒后结束。
+- 通过已打开的文件和工作目录查找 `spectre.out`，读取末尾最多 10 KiB。通用任务使用进程名，不读取完整命令行。截图前请切换到演示模式，实际任务名可能包含项目信息。
+- 校验主机密钥。网络中断后按 1、2、4、8、16、30 秒退避重试，认证失败、主机密钥异常或数据无效时停止。请核实后再手动重连。
+- 密码和密钥口令只供当前进程使用。配置包含服务器地址、用户名和路径，不要上传。Windows 使用 `%APPDATA%\SimOrb`，Linux 使用 `$XDG_CONFIG_HOME/simorb`，默认 `~/.config/simorb`。
+
+## 从源码运行与构建
+
+使用支持 Tk 的 Python 3.10+ 和独立虚拟环境。下面的开发命令需要准备依赖，便携版用户无需执行。
+
+```sh
 python -m pip install --require-hashes --only-binary=:all: -r requirements.lock
-
-# 1. 运行自动化零泄露正则体检
+python -m pip install --no-deps --no-build-isolation -e .
+python -m simorb --demo
+python -m pytest -q
 python scripts/audit_leaks.py
-
-# 2. 运行全部单元测试（Spectre SI 词头、Maestro 命名、混合 ETA、配置与 Demo 渲染）
-pytest -v
-
-# 3. 本地一键打包免安装 Windows exe 与便携 zip
-.\scripts\build_exe.ps1 -MakePortableZip
 ```
 
----
-
-## 开源协议与第三方声明
-
-- 本项目源码采用 **[MIT License](LICENSE)** 开源。
-- 第三方依赖及可选字体许可详情请参阅 **[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)**。
+- Windows 构建运行 `.\scripts\build_exe.ps1 -MakePortableZip`。Linux 构建见 [Linux 说明](scripts/linux/README.md)。CI 在两个平台运行测试，对主分支和版本标签构建、冒烟验证并校验两个归档。
+- Windows 默认使用可用系统字体。可按需在开发环境运行 `python scripts/download_fonts.py` 安装可选字体。Linux 包附带 Noto Sans CJK SC。
+- 源码采用 [MIT 许可](LICENSE)。分发时保留完整的许可、清单和源码材料，详见 [第三方声明](THIRD_PARTY_NOTICES.md)。

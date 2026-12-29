@@ -1,15 +1,12 @@
 """Pure-Python Cadence Spectre / Maestro log parser, hybrid ETA estimator, and safe process labeler.
 
-This module provides unit-testable reference implementations matching the read-only
-remote probe embedded in ``simorb.collector``.
+This exact module is also sent to Linux as part of the standard-library-only
+probe. Keep its syntax and imports compatible with Python 3.6.
 """
-
-from __future__ import annotations
 
 import collections
 import re
-from dataclasses import dataclass
-from typing import Deque, Dict, List, Optional, Tuple
+from typing import Deque, Dict, List, NamedTuple, Optional, Tuple
 
 SI_SCALE: Dict[str, float] = {
     "": 1.0,
@@ -124,7 +121,7 @@ def extract_job_name(log_path: str, cwd_path: str, comm: str) -> str:
                 test_seg = parts[i + 4]
                 if ":" in test_seg:
                     segs = [s for s in test_seg.split(":") if s]
-                    tb = segs[1] if len(segs) >= 2 else segs[0]
+                    tb = segs[1] if len(segs) >= 2 else (segs[0] if segs else comm)
                 else:
                     tb = test_seg
                 if pt.isdigit():
@@ -145,16 +142,14 @@ def parse_spectre_tail_text(chunk: str, log_mtime: float = 0.0) -> Dict[str, obj
     """Parse the trailing chunk (<=10 KB) of a ``spectre.out`` log."""
     lines = chunk.splitlines()
     tran_match = None
-    tran_idx = -1
-    for idx in range(len(lines) - 1, -1, -1):
-        m = RE_TRAN.search(lines[idx])
-        if m:
-            tran_match = m
-            tran_idx = idx
+    # A new analysis supersedes the previous transient even within one tail.
+    for line in reversed(lines):
+        tran_match = RE_TRAN.search(line)
+        if tran_match:
             break
-
-    for idx in range(len(lines) - 1, max(-1, tran_idx), -1):
-        if RE_COMPLETES.search(lines[idx]):
+        if RE_ANALYSIS_HDR.search(line) or RE_PSS_ITER.search(line) or RE_HB_ITER.search(line):
+            break
+        if RE_COMPLETES.search(line):
             return {
                 "stage": "done",
                 "stage_detail": "收尾写出中",
@@ -262,13 +257,7 @@ def parse_spectre_tail_text(chunk: str, log_mtime: float = 0.0) -> Dict[str, obj
     }
 
 
-def extract_process_label(comm: str, cmdline_args: List[str]) -> str:
-    """Compatibility API. Never infer display names from command arguments."""
-    return comm
-
-
-@dataclass
-class ETAUpdate:
+class ETAUpdate(NamedTuple):
     stage: str
     eta_s: Optional[float]
     slow_step: bool
@@ -301,6 +290,7 @@ class HybridETAEstimator:
         # Reset estimator if a second transient analysis begins in the same process
         if self.last_pct is not None and pct + 2.0 < self.last_pct:
             self.samples.clear()
+            self.last_pct = pct
             self.ema_rate = None
             self.tran_first_t = now_mono
             self.tran_first_pct = pct
@@ -335,7 +325,7 @@ class HybridETAEstimator:
                     r_recent = dp_w / dt_w
                     r_blend = 0.45 * r_overall + 0.55 * r_recent
                 elif dt_w >= 12.0 and dp_w <= 0.005:
-                    stall_sec = now_mono - (self.last_move_t or now_mono)
+                    stall_sec = now_mono - (self.last_move_t if self.last_move_t is not None else now_mono)
                     decay = tran_elapsed / (tran_elapsed + stall_sec)
                     r_blend = r_overall * max(0.25, decay)
 
@@ -349,6 +339,12 @@ class HybridETAEstimator:
             eta_s = min(raw_eta, 7.0 * 86400.0)
             stage = "tran"
 
-        stall_dur = now_mono - (self.last_move_t or now_mono)
+        stall_dur = now_mono - (self.last_move_t if self.last_move_t is not None else now_mono)
         slow_step = bool(pct > 0.5 and pcores >= 0.5 and stall_dur >= 25.0)
         return ETAUpdate(stage=stage, eta_s=eta_s, slow_step=slow_step)
+
+
+# Client compatibility API
+def extract_process_label(comm: str, cmdline_args: List[str]) -> str:
+    """Compatibility API. Never infer display names from command arguments."""
+    return comm

@@ -8,12 +8,16 @@ Security guarantee:
 from __future__ import annotations
 
 import copy
+import queue
+import sys
 import threading
 import tkinter as tk
 from dataclasses import dataclass
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
-from typing import Dict, List, Optional
+from typing import Dict, Optional
+
+from PIL import Image, ImageDraw, ImageTk
 
 from simorb.collector import test_ssh_connection
 from simorb.config import (
@@ -24,25 +28,27 @@ from simorb.config import (
     resolve_ssh_config_host,
 )
 
-# Frost Porcelain light palette
-BG_PAGE = "#F8FAFC"
-BG_CARD = "#FFFFFF"
-BG_SOFT_BLUE = "#EFF6FF"
-BG_SOFT_GREEN = "#ECFDF5"
-BG_SOFT_RED = "#FEF2F2"
-BG_SOFT_AMBER = "#FFFBEB"
+from simorb.theme import (
+    BAND,
+    BLUE,
+    BLUE_TEXT,
+    BLUE_WASH,
+    BORDER,
+    GREEN,
+    INK,
+    LINE,
+    RED,
+    SLATE,
+    SOFT,
+    TRACK,
+    WARN,
+    WHITE,
+    server_icon,
+)
 
-BORDER_SUBTLE = "#E2E8F0"
-BORDER_STRONG = "#CBD5E1"
-TXT_MAIN = "#0F172A"
-TXT_SUB = "#475569"
-TXT_MUTED = "#64748B"
-
-ACCENT_BLUE = "#2563EB"
-ACCENT_BLUE_HOVER = "#1D4ED8"
-ACCENT_GREEN = "#047857"
-ACCENT_RED = "#DC2626"
-ACCENT_AMBER = "#B45309"
+UI_FONT = "Noto Sans CJK SC" if sys.platform == "linux" else "Microsoft YaHei UI"
+MONO_FONT = "DejaVu Sans Mono" if sys.platform == "linux" else "Consolas"
+TEST_HINT = "检查 SSH 连接和远端 Python 环境。"
 
 AUTH_OPTIONS = [
     ("auto", "自动（私钥 / SSH Agent）"),
@@ -106,6 +112,7 @@ class SettingsDialog:
             config=self._orig_cfg,
             credentials=credentials or RuntimeCredentials(),
         )
+        self._revision = 0
         self._testing = False
         self._closed = False
         self._syncing_form = False
@@ -114,11 +121,13 @@ class SettingsDialog:
             self.win = tk.Tk()
         else:
             self.win = tk.Toplevel(parent)
-            self.win.transient(parent)
+            # On first launch a transient would inherit the hidden orb's withdrawn state.
+            if parent.state() != "withdrawn":
+                self.win.transient(parent)
 
         self.win.title("SimOrb · 连接设置")
-        self.win.configure(bg=BG_PAGE)
-        self.win.resizable(False, False)
+        self.win.configure(bg=WHITE)
+        self._scale = max(1.0, self.win.winfo_fpixels("1i") / 96.0)
         self.win.protocol("WM_DELETE_WINDOW", self._on_cancel)
 
         if icon_path and icon_path.is_file():
@@ -132,6 +141,7 @@ class SettingsDialog:
         self._refresh_profile_list()
         self._load_form_from_index(self._selected_idx)
         self._center_window()
+        self.win.after_idle(self._entry_host.focus_set)
 
         if not self._owns_root:
             try:
@@ -140,367 +150,523 @@ class SettingsDialog:
                 pass
             self.win.focus_force()
 
+    def _px(self, size: float) -> int:
+        return round(size * self._scale)
+
+    def _font(self, size: int = 13, bold: bool = False, mono: bool = False) -> tuple:
+        family = MONO_FONT if mono else UI_FONT
+        return (family, -self._px(size), "bold" if bold else "normal")
+
     def _setup_styles(self) -> None:
+        px = self._px
         style = ttk.Style(self.win)
-        try:
+        if style.theme_use() != "clam" and "clam" in style.theme_names():
             style.theme_use("clam")
-        except Exception:
-            pass
+        frame = f"Porcelain.{px(8)}.field"
+        if frame not in style.element_names():
+            style.element_create(
+                frame,
+                "image",
+                self._rounded(WHITE, "#BDCCDF"),
+                ("invalid", self._rounded(WHITE, RED, 2)),
+                ("focus", self._rounded(WHITE, BLUE, 2)),
+                ("active", self._rounded(WHITE, "#90ACD0")),
+                border=px(8),
+                padding=px(2),
+                sticky="nswe",
+            )
+        for widget in ("TEntry", "TCombobox"):
+            name = f"Porcelain.{widget}"
+            component = widget[1:]
+            children = [(component + ".textarea", {"sticky": "nswe"})]
+            if widget == "TCombobox":
+                children.insert(0, ("Combobox.downarrow", {"side": "right", "sticky": ""}))
+            padding = (component + ".padding", {"sticky": "nswe", "children": children})
+            style.layout(name, [(frame, {"sticky": "nswe", "children": [padding]})])
+            style.configure(
+                name,
+                padding=(px(9), px(5)),
+                fieldbackground=WHITE,
+                background=WHITE,
+                foreground=INK,
+                bordercolor=BORDER,
+                lightcolor=WHITE,
+                darkcolor=WHITE,
+                arrowcolor=SLATE,
+                arrowsize=px(14),
+                insertcolor=INK,
+            )
+            style.map(
+                name,
+                fieldbackground=[("disabled", BAND), ("readonly", WHITE)],
+                background=[("active", WHITE), ("readonly", WHITE)],
+                foreground=[("disabled", SOFT), ("readonly", INK)],
+                selectbackground=[("readonly", WHITE)],
+                selectforeground=[("readonly", INK)],
+                bordercolor=[("readonly", WHITE)],
+            )
         style.configure(
-            "Porcelain.TCombobox",
-            fieldbackground=BG_CARD,
-            background=BG_CARD,
-            foreground=TXT_MAIN,
-            bordercolor=BORDER_STRONG,
-            lightcolor=BORDER_STRONG,
-            darkcolor=BORDER_STRONG,
-            arrowcolor=TXT_SUB,
-            padding=4,
+            "Porcelain.Treeview",
+            background=BAND,
+            fieldbackground=BAND,
+            foreground=SLATE,
+            font=self._font(),
+            rowheight=px(39),
+            borderwidth=0,
+            relief="flat",
+            indent=0,
+        )
+        style.layout("Porcelain.Treeview", [("Treeview.treearea", {"sticky": "nswe"})])
+        style.layout(
+            "Porcelain.Treeview.Item",
+            [
+                (
+                    "Treeitem.padding",
+                    {
+                        "sticky": "nswe",
+                        "children": [
+                            ("Treeitem.image", {"side": "left", "sticky": ""}),
+                            ("Treeitem.text", {"side": "left", "sticky": "nswe"}),
+                        ],
+                    },
+                )
+            ],
         )
         style.map(
-            "Porcelain.TCombobox",
-            fieldbackground=[("readonly", BG_CARD)],
-            foreground=[("readonly", TXT_MAIN)],
+            "Porcelain.Treeview",
+            foreground=[("selected", BLUE_TEXT)],
+            background=[("selected", "focus", "#CFE2FF"), ("selected", "#DEEBFF")],
+        )
+        self._check_style(style)
+        for name, bg, fg, edge, hover in (
+            ("Primary", BLUE, WHITE, BLUE, BLUE_TEXT),
+            ("Default", WHITE, SLATE, BORDER, BLUE_WASH),
+            ("Soft", BLUE_WASH, BLUE_TEXT, BLUE_WASH, "#D8E8FF"),
+        ):
+            self._button_style(style, name, bg, fg, edge, hover)
+
+    def _surface(self, img: Image.Image) -> ImageTk.PhotoImage:
+        # Elements live for the lifetime of the Tcl interpreter, across dialog reopens.
+        root = self.win._root()
+        if not hasattr(root, "_simorb_surfaces"):
+            root._simorb_surfaces = []
+        size = (img.width // 2, img.height // 2)
+        photo = ImageTk.PhotoImage(img.resize(size, Image.Resampling.LANCZOS), master=root)
+        root._simorb_surfaces.append(photo)
+        return photo
+
+    def _rounded(self, fill, border, thickness=1) -> ImageTk.PhotoImage:
+        size = self._px(24) * 2
+        img = Image.new("RGBA", (size, size))
+        ImageDraw.Draw(img).rounded_rectangle(
+            (0, 0, size - 1, size - 1),
+            radius=self._px(7) * 2,
+            fill=fill,
+            outline=border,
+            width=2 * self._px(thickness),
+        )
+        return self._surface(img)
+
+    def _check_style(self, style: ttk.Style) -> None:
+        size = self._px(16)
+        element = f"Porcelain.{size}.check"
+        if element not in style.element_names():
+
+            def indicator(checked):
+                img = Image.new("RGBA", (2 * size, 2 * size))
+                draw = ImageDraw.Draw(img)
+                draw.rounded_rectangle(
+                    (0, 0, 2 * size - 1, 2 * size - 1),
+                    radius=size // 2,
+                    fill=BLUE if checked else WHITE,
+                    outline=BLUE if checked else SOFT,
+                    width=max(2, size // 7),
+                )
+                if checked:
+                    draw.line(
+                        [(size * 0.45, size), (size * 0.85, size * 1.4), (size * 1.6, size * 0.6)],
+                        WHITE,
+                        width=round(size * 0.23),
+                        joint="curve",
+                    )
+                return self._surface(img)
+
+            style.element_create(element, "image", indicator(False), ("selected", indicator(True)))
+        key = "Porcelain.TCheckbutton"
+        style.layout(
+            key,
+            [
+                (element, {"side": "left", "sticky": ""}),
+                (
+                    "Checkbutton.focus",
+                    {"side": "left", "children": [("Checkbutton.label", {"sticky": "w"})]},
+                ),
+            ],
+        )
+        style.configure(key, font=self._font(), foreground=INK, background=WHITE, focuscolor=BLUE)
+        style.map(key, background=[("active", WHITE)], foreground=[("active", BLUE_TEXT)])
+
+    def _button_style(self, style, name, bg, fg, edge, hover) -> None:
+        """Stretch a small rounded frame around a native, keyboard-operable ttk button."""
+        px = self._px
+        element = f"Porcelain.{name}.{px(8)}.surface"
+        key = f"{name}.Porcelain.TButton"
+        if element not in style.element_names():
+            style.element_create(
+                element,
+                "image",
+                self._rounded(bg, edge),
+                ("disabled", self._rounded(TRACK, TRACK)),
+                ("pressed", self._rounded(hover, BLUE_TEXT)),
+                ("focus", self._rounded(bg, INK if name == "Primary" else BLUE, 2)),
+                ("active", self._rounded(hover, BLUE if name == "Primary" else "#B8D2F9")),
+                border=px(8),
+                padding=0,
+                sticky="nswe",
+            )
+        style.layout(
+            key,
+            [
+                (
+                    element,
+                    {
+                        "sticky": "nswe",
+                        "children": [
+                            (
+                                "Button.padding",
+                                {"sticky": "nswe", "children": [("Button.label", {"sticky": "nswe"})]},
+                            )
+                        ],
+                    },
+                )
+            ],
+        )
+        style.configure(
+            key,
+            font=self._font(13, name == "Primary"),
+            anchor="center",
+            foreground=fg,
+            background=WHITE,
+            padding=(px(14), px(7)),
+            borderwidth=0,
+            width=0,
+        )
+        style.map(
+            key, foreground=[("disabled", SOFT), ("active", WHITE if name == "Primary" else BLUE_TEXT)]
         )
 
     def _center_window(self) -> None:
         self.win.update_idletasks()
-        w = max(720, self.win.winfo_reqwidth())
-        h = max(540, self.win.winfo_reqheight())
-        sw = self.win.winfo_screenwidth()
-        sh = self.win.winfo_screenheight()
-        x = max(20, (sw - w) // 2)
-        y = max(20, (sh - h) // 2 - 20)
-        self.win.geometry(f"{w}x{h}+{x}+{y}")
+        px = self._px
+        sw, sh = self.win.winfo_screenwidth(), self.win.winfo_screenheight()
+        w = min(px(810), sw - px(24))
+        h = min(self.win.winfo_reqheight(), sh - px(96))
+        self.win.minsize(min(w, px(710)), min(h, px(490)))
+        self.win.geometry(f"{w}x{h}+{max(0, (sw - w) // 2)}+{max(0, (sh - h) // 2 - px(14))}")
 
-    def _build_ui(self) -> None:
-        font_title = ("Microsoft YaHei UI", 12, "bold")
-        font_sub = ("Microsoft YaHei UI", 9)
-        font_lbl = ("Microsoft YaHei UI", 9)
-        font_bold = ("Microsoft YaHei UI", 9, "bold")
-        font_mono = ("Consolas", 9)
-
-        # Header Banner
-        header = tk.Frame(self.win, bg=BG_CARD, highlightbackground=BORDER_SUBTLE, highlightthickness=1)
-        header.pack(fill=tk.X, padx=14, pady=(12, 8))
-        h_inner = tk.Frame(header, bg=BG_CARD)
-        h_inner.pack(fill=tk.X, padx=14, pady=10)
-
-        title_text = "欢迎使用 SimOrb — 配置远端 Linux 服务器" if self._first_run else "服务器连接设置"
-        subtitle_text = (
-            "单条只读 SSH 长连接 · 零服务端安装 · 凭据绝不明文落盘"
-            if self._first_run
-            else "管理多台服务器配置、认证方式与主机指纹校验策略"
-        )
-        tk.Label(h_inner, text=title_text, font=font_title, bg=BG_CARD, fg=TXT_MAIN).pack(anchor="w")
-        tk.Label(h_inner, text=subtitle_text, font=font_sub, bg=BG_CARD, fg=TXT_MUTED).pack(anchor="w", pady=(2, 0))
-
-        # Main split area: Left Profile List + Right Form Card
-        body = tk.Frame(self.win, bg=BG_PAGE)
-        body.pack(fill=tk.BOTH, expand=True, padx=14, pady=2)
-
-        # --- Left Sidebar: Profiles & ~/.ssh/config Import ---
-        left = tk.Frame(body, bg=BG_CARD, width=205, highlightbackground=BORDER_SUBTLE, highlightthickness=1)
-        left.pack(side=tk.LEFT, fill=tk.Y, padx=(0, 10))
-        left.pack_propagate(False)
-
-        tk.Label(left, text="服务器列表 (Profiles)", font=font_bold, bg=BG_CARD, fg=TXT_SUB).pack(
-            anchor="w", padx=12, pady=(10, 6)
-        )
-
-        list_wrap = tk.Frame(left, bg=BG_CARD, highlightbackground=BORDER_SUBTLE, highlightthickness=1)
-        list_wrap.pack(fill=tk.BOTH, expand=True, padx=10, pady=(0, 8))
-
-        self._profile_listbox = tk.Listbox(
-            list_wrap,
-            font=font_lbl,
-            bg=BG_CARD,
-            fg=TXT_MAIN,
-            selectbackground=BG_SOFT_BLUE,
-            selectforeground=ACCENT_BLUE_HOVER,
-            activestyle="none",
-            bd=0,
-            highlightthickness=0,
-            exportselection=False,
-        )
-        self._profile_listbox.pack(fill=tk.BOTH, expand=True, padx=4, pady=4)
-        self._profile_listbox.bind("<<ListboxSelect>>", self._on_select_profile)
-
-        pbtn_row = tk.Frame(left, bg=BG_CARD)
-        pbtn_row.pack(fill=tk.X, padx=10, pady=(0, 10))
-        self._make_btn(pbtn_row, "+ 新建", self._on_add_profile, primary=False, width=8).pack(side=tk.LEFT)
-        self._make_btn(pbtn_row, "删除", self._on_delete_profile, primary=False, width=7).pack(side=tk.RIGHT)
-
-        tk.Frame(left, bg=BORDER_SUBTLE, height=1).pack(fill=tk.X, padx=10, pady=(2, 8))
-        tk.Label(left, text="从 ~/.ssh/config 导入", font=font_bold, bg=BG_CARD, fg=TXT_SUB).pack(
-            anchor="w", padx=12, pady=(0, 4)
-        )
-
-        self._ssh_hosts = list_ssh_config_hosts()
-        self._var_ssh_import = tk.StringVar(value=self._ssh_hosts[0] if self._ssh_hosts else "")
-        self._cb_ssh = ttk.Combobox(
-            left,
-            textvariable=self._var_ssh_import,
-            values=self._ssh_hosts,
-            state="readonly" if self._ssh_hosts else "disabled",
-            style="Porcelain.TCombobox",
-            font=font_sub,
-        )
-        self._cb_ssh.pack(fill=tk.X, padx=10, pady=(0, 6))
-        import_btn = self._make_btn(left, "导入选中主机", self._on_import_ssh_host, primary=False)
-        import_btn.pack(fill=tk.X, padx=10, pady=(0, 10))
-        if not self._ssh_hosts:
-            import_btn.configure(state=tk.DISABLED)
-            tk.Label(
-                left,
-                text="未检测到 ~/.ssh/config",
-                font=("Microsoft YaHei UI", 8),
-                bg=BG_CARD,
-                fg=TXT_MUTED,
-            ).pack(anchor="w", padx=12, pady=(0, 8))
-
-        # --- Right Form Card ---
-        right = tk.Frame(body, bg=BG_CARD, highlightbackground=BORDER_SUBTLE, highlightthickness=1)
-        right.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-
-        form = tk.Frame(right, bg=BG_CARD)
-        form.pack(fill=tk.BOTH, expand=True, padx=16, pady=12)
-        form.columnconfigure(1, weight=1)
-
-        self._var_name = tk.StringVar()
-        self._var_host = tk.StringVar()
-        self._var_port = tk.StringVar(value="22")
-        self._var_user = tk.StringVar()
-        self._var_auth = tk.StringVar(value=AUTH_CODE_TO_LABEL["auto"])
-        self._var_key = tk.StringVar()
-        self._password = tk.StringVar()
-        self._passphrase = tk.StringVar()
-        self._var_known_hosts = tk.StringVar()
-        self._var_strict_kh = tk.BooleanVar(value=True)
-        for var in (self._var_host, self._var_port, self._var_user, self._var_auth,
-                    self._var_key, self._var_known_hosts):
-            var.trace_add("write", self._target_changed)
-        self._var_eda = tk.BooleanVar(value=True)
-
-        row = 0
-        self._add_label(form, "配置名称", row, font_lbl)
-        self._entry_name = self._add_entry(form, self._var_name, row, font_lbl)
-        row += 1
-
-        self._add_label(form, "主机地址 / 端口", row, font_lbl)
-        hp_frame = tk.Frame(form, bg=BG_CARD)
-        hp_frame.grid(row=row, column=1, sticky="ew", pady=4)
-        hp_frame.columnconfigure(0, weight=1)
-        self._entry_host = self._styled_entry(hp_frame, self._var_host, font_mono)
-        self._entry_host.grid(row=0, column=0, sticky="ew", padx=(0, 8))
-        tk.Label(hp_frame, text="端口", font=font_lbl, bg=BG_CARD, fg=TXT_MUTED).grid(row=0, column=1, padx=(0, 4))
-        self._entry_port = self._styled_entry(hp_frame, self._var_port, font_mono, width=7)
-        self._entry_port.grid(row=0, column=2)
-        row += 1
-
-        self._add_label(form, "SSH 用户名", row, font_lbl)
-        self._entry_user = self._add_entry(form, self._var_user, row, font_mono)
-        row += 1
-
-        self._add_label(form, "认证方式", row, font_lbl)
-        self._cb_auth = ttk.Combobox(
-            form,
-            textvariable=self._var_auth,
-            values=[lbl for _, lbl in AUTH_OPTIONS],
-            state="readonly",
-            style="Porcelain.TCombobox",
-            font=font_lbl,
-        )
-        self._cb_auth.grid(row=row, column=1, sticky="ew", pady=4)
-        self._cb_auth.bind("<<ComboboxSelected>>", self._on_auth_changed)
-        row += 1
-
-        self._add_label(form, "SSH 私钥路径", row, font_lbl)
-        key_frame = tk.Frame(form, bg=BG_CARD)
-        key_frame.grid(row=row, column=1, sticky="ew", pady=4)
-        key_frame.columnconfigure(0, weight=1)
-        self._entry_key = self._styled_entry(key_frame, self._var_key, font_mono)
-        self._entry_key.grid(row=0, column=0, sticky="ew", padx=(0, 6))
-        self._btn_browse_key = self._make_btn(key_frame, "浏览...", self._on_browse_key, primary=False, width=7)
-        self._btn_browse_key.grid(row=0, column=1)
-        row += 1
-
-        self._lbl_secret = self._add_label(form, "密钥口令（可选）", row, font_lbl)
-        sec_wrap = tk.Frame(form, bg=BG_CARD)
-        sec_wrap.grid(row=row, column=1, sticky="ew", pady=4)
-        sec_wrap.columnconfigure(0, weight=1)
-        self._entry_secret = self._styled_entry(sec_wrap, self._passphrase, font_mono, show="•")
-        self._entry_secret.grid(row=0, column=0, sticky="ew")
-        self._lbl_sec_hint = tk.Label(
-            sec_wrap,
-            text="仅驻留内存，绝不写入 settings.json 或日志",
-            font=("Microsoft YaHei UI", 8),
-            bg=BG_CARD,
-            fg=TXT_MUTED,
-        )
-        self._lbl_sec_hint.grid(row=1, column=0, sticky="w", pady=(2, 0))
-        row += 1
-
-        self._add_label(form, "known_hosts", row, font_lbl)
-        kh_frame = tk.Frame(form, bg=BG_CARD)
-        kh_frame.grid(row=row, column=1, sticky="ew", pady=4)
-        kh_frame.columnconfigure(0, weight=1)
-        self._entry_kh = self._styled_entry(kh_frame, self._var_known_hosts, font_mono)
-        self._entry_kh.grid(row=0, column=0, sticky="ew", padx=(0, 6))
-        self._make_btn(kh_frame, "浏览...", self._on_browse_kh, primary=False, width=7).grid(row=0, column=1)
-        tk.Label(
-            kh_frame,
-            text="留空默认使用 ~/.ssh/known_hosts",
-            font=("Microsoft YaHei UI", 8),
-            bg=BG_CARD,
-            fg=TXT_MUTED,
-        ).grid(row=1, column=0, columnspan=2, sticky="w", pady=(2, 0))
-        row += 1
-
-        # Options Checkbuttons
-        opt_frame = tk.Frame(form, bg=BG_CARD)
-        opt_frame.grid(row=row, column=0, columnspan=2, sticky="ew", pady=(6, 4))
-
-        tk.Checkbutton(
-            opt_frame,
-            text="严格校验主机指纹（请先核实并加入 known_hosts）",
-            state=tk.DISABLED,
-            variable=self._var_strict_kh,
-            font=font_sub,
-            bg=BG_CARD,
-            fg=TXT_MAIN,
-            activebackground=BG_CARD,
-            activeforeground=TXT_MAIN,
-            selectcolor=BG_CARD,
-        ).pack(anchor="w")
-
-        tk.Checkbutton(
-            opt_frame,
-            text="启用 Cadence Spectre / Maestro 仿真进度与 ETA 插件（无仿真时自动展示活跃进程）",
-            variable=self._var_eda,
-            font=font_sub,
-            bg=BG_CARD,
-            fg=TXT_MAIN,
-            activebackground=BG_CARD,
-            activeforeground=TXT_MAIN,
-            selectcolor=BG_CARD,
-        ).pack(anchor="w", pady=(3, 0))
-        row += 1
-
-        # Test Connection Box
-        test_box = tk.Frame(
-            form,
-            bg=BG_PAGE,
-            highlightbackground=BORDER_SUBTLE,
-            highlightthickness=1,
-        )
-        test_box.grid(row=row, column=0, columnspan=2, sticky="ew", pady=(8, 2))
-        test_inner = tk.Frame(test_box, bg=BG_PAGE)
-        test_inner.pack(fill=tk.X, padx=10, pady=8)
-
-        self._btn_test = self._make_btn(
-            test_inner, "一键测试连接", self._on_test_connection, primary=False, width=13
-        )
-        self._btn_test.pack(side=tk.LEFT, padx=(0, 10))
-
-        self._lbl_test_status = tk.Label(
-            test_inner,
-            text="点击测试只读 SSH 连通性与远端 Python 3 环境",
-            font=font_sub,
-            bg=BG_PAGE,
-            fg=TXT_MUTED,
+    def _label(self, parent, text, *, size=13, bold=False, color=SOFT, **kwargs):
+        return tk.Label(
+            parent,
+            text=text,
+            fg=color,
+            bg=parent["bg"],
+            font=self._font(size, bold),
             anchor="w",
-            justify=tk.LEFT,
-            wraplength=310,
+            padx=0,
+            pady=0,
+            **kwargs,
         )
-        self._lbl_test_status.pack(side=tk.LEFT, fill=tk.X, expand=True)
 
-        # --- Footer Bar ---
-        footer = tk.Frame(self.win, bg=BG_PAGE)
-        footer.pack(fill=tk.X, padx=14, pady=(10, 12))
-
-        self._make_btn(
-            footer, "进入离线演示 (--demo)", self._on_enter_demo, primary=False, width=19
-        ).pack(side=tk.LEFT)
-
-        self._make_btn(footer, "保存并连接", self._on_save, primary=True, width=12).pack(side=tk.RIGHT)
-        self._make_btn(footer, "取消", self._on_cancel, primary=False, width=9).pack(side=tk.RIGHT, padx=(0, 8))
-
-    def _add_label(self, parent: tk.Misc, text: str, row: int, font) -> tk.Label:
-        lbl = tk.Label(parent, text=text, font=font, bg=BG_CARD, fg=TXT_SUB, anchor="w", width=13)
-        lbl.grid(row=row, column=0, sticky="w", padx=(0, 8), pady=4)
-        return lbl
-
-    def _styled_entry(self, parent: tk.Misc, var: tk.StringVar, font, width: Optional[int] = None, show: str = "") -> tk.Entry:
-        kwargs = dict(
-            textvariable=var,
-            font=font,
-            bg=BG_CARD,
-            fg=TXT_MAIN,
-            insertbackground=ACCENT_BLUE,
-            relief=tk.SOLID,
-            bd=1,
-            highlightthickness=1,
-            highlightcolor=ACCENT_BLUE,
-            highlightbackground=BORDER_STRONG,
-        )
-        if width is not None:
-            kwargs["width"] = width
-        if show:
-            kwargs["show"] = show
-        return tk.Entry(parent, **kwargs)
-
-    def _add_entry(self, parent: tk.Misc, var: tk.StringVar, row: int, font) -> tk.Entry:
-        ent = self._styled_entry(parent, var, font)
-        ent.grid(row=row, column=1, sticky="ew", pady=4, ipady=2)
-        return ent
-
-    def _make_btn(
-        self,
-        parent: tk.Misc,
-        text: str,
-        command,
-        primary: bool = False,
-        width: Optional[int] = None,
-    ) -> tk.Button:
-        bg = ACCENT_BLUE if primary else BG_CARD
-        fg = "#FFFFFF" if primary else TXT_MAIN
-        abg = ACCENT_BLUE_HOVER if primary else BG_SOFT_BLUE
-        afg = "#FFFFFF" if primary else ACCENT_BLUE_HOVER
-        kwargs = dict(
+    def _button(self, parent, text, command, kind="Default"):
+        key = f"{kind}.Porcelain.TButton"
+        if parent["bg"] == BAND:
+            key = "Sidebar." + key
+            style = ttk.Style(parent)
+            style.configure(key, background=BAND)
+            style.map(key, background=[("disabled", BAND), ("active", BAND)])
+        return ttk.Button(
+            parent,
             text=text,
             command=command,
-            font=("Microsoft YaHei UI", 9, "bold" if primary else "normal"),
-            bg=bg,
-            fg=fg,
-            activebackground=abg,
-            activeforeground=afg,
-            relief=tk.SOLID,
-            bd=1,
+            style=key,
             cursor="hand2",
-            padx=10,
-            pady=4,
-            highlightthickness=0,
+            takefocus=True,
         )
-        if width is not None:
-            kwargs["width"] = width
-        return tk.Button(parent, **kwargs)
 
-    # ---------- Profile List & Form Synchronization ----------
+    def _build_ui(self) -> None:
+        px = self._px
+        self.win.columnconfigure(0, weight=1)
+        self.win.rowconfigure(2, weight=1)
+        header = tk.Frame(self.win, bg=WHITE)
+        header.grid(row=0, column=0, sticky="ew", padx=px(22), pady=px(16))
+        size = px(41)
+        self._icon = ImageTk.PhotoImage(
+            server_icon(size * 2).resize((size, size), Image.Resampling.LANCZOS), master=self.win
+        )
+        tk.Label(header, image=self._icon, bg=WHITE, bd=0).pack(side="left", padx=(0, px(13)))
+        title = tk.Frame(header, bg=WHITE)
+        title.pack(side="left")
+        self._label(
+            title, "连接第一台服务器" if self._first_run else "连接设置", size=18, bold=True, color=INK
+        ).pack(anchor="w")
+        self._label(title, "通过 SSH 只读监控 Linux，无需在服务器上安装软件。", size=12).pack(
+            anchor="w", pady=(px(3), 0)
+        )
+        self._button(header, "离线演示", self._on_enter_demo, "Soft").pack(side="right")
+        tk.Frame(self.win, bg=LINE, height=1).grid(row=1, column=0, sticky="ew")
+
+        body = tk.Frame(self.win, bg=WHITE)
+        body.grid(row=2, column=0, sticky="nsew")
+        self._build_sidebar(body)
+        tk.Frame(body, bg=LINE, width=1).pack(side="left", fill="y")
+        self._build_form(body)
+
+        tk.Frame(self.win, bg=LINE, height=1).grid(row=3, column=0, sticky="ew")
+        footer = tk.Frame(self.win, bg=WHITE)
+        footer.grid(row=4, column=0, sticky="ew", padx=px(22), pady=px(14))
+        footer.columnconfigure(1, weight=1)
+        self._btn_test = self._button(footer, "测试连接", self._on_test_connection)
+        self._btn_test.grid(row=0, column=0)
+        self._lbl_test_status = self._label(
+            footer, TEST_HINT, size=12, justify="left", wraplength=px(365)
+        )
+        self._lbl_test_status.grid(row=0, column=1, sticky="ew", padx=px(12))
+        self._button(footer, "取消", self._on_cancel).grid(row=0, column=2, padx=(0, px(10)))
+        self._button(footer, "保存并连接", self._on_save, "Primary").grid(row=0, column=3)
+        self.win.bind("<Escape>", lambda _event: self._on_cancel())
+
+    def _build_sidebar(self, body) -> None:
+        px = self._px
+        sidebar = tk.Frame(body, bg=BAND, width=px(210))
+        sidebar.pack(side="left", fill="y")
+        sidebar.pack_propagate(False)
+        self._list_title = self._label(sidebar, "服务器", bold=True, color=INK)
+        self._list_title.pack(anchor="w", padx=px(19), pady=(px(20), px(10)))
+        listing = tk.Frame(sidebar, bg=BAND)
+        listing.pack(fill="both", expand=True, padx=px(10))
+        self._profiles = ttk.Treeview(
+            listing,
+            show="tree",
+            selectmode="browse",
+            height=3,
+            style="Porcelain.Treeview",
+            takefocus=True,
+        )
+        self._profiles.column("#0", width=px(120), minwidth=px(60))
+        self._profiles.pack(side="left", fill="both", expand=True)
+        self._profiles.bind("<<TreeviewSelect>>", self._on_select_profile)
+        scroll = ttk.Scrollbar(listing, orient="vertical", command=self._profiles.yview)
+
+        def scroll_profiles(first, last):
+            scroll.set(first, last)
+            if float(first) > 0 or float(last) < 1:
+                scroll.pack(side="right", fill="y")
+            else:
+                scroll.pack_forget()
+
+        self._profiles.configure(yscrollcommand=scroll_profiles)
+        size = px(19)
+        icon = Image.new("RGBA", (size + px(9), size))
+        icon.alpha_composite(
+            server_icon(size * 2).resize((size, size), Image.Resampling.LANCZOS), (px(9), 0)
+        )
+        self._profile_icon = ImageTk.PhotoImage(icon, master=self.win)
+        actions = tk.Frame(sidebar, bg=BAND)
+        actions.pack(fill="x", padx=px(15), pady=px(14))
+        self._button(actions, "+ 新建", self._on_add_profile).pack(side="left", expand=True, fill="x")
+        self._delete_btn = self._button(actions, "删除", self._on_delete_profile)
+        self._delete_btn.pack(side="right", padx=(px(8), 0))
+        tk.Frame(sidebar, bg=LINE, height=1).pack(fill="x", padx=px(16))
+
+        self._ssh_hosts = list_ssh_config_hosts()
+        self._var_ssh_import = tk.StringVar(self.win, self._ssh_hosts[0] if self._ssh_hosts else "")
+        self._label(sidebar, "导入 SSH 配置", bold=True, color=INK).pack(
+            anchor="w", padx=px(18), pady=(px(16), px(6))
+        )
+        if self._ssh_hosts:
+            self._cb_ssh = ttk.Combobox(
+                sidebar,
+                textvariable=self._var_ssh_import,
+                values=self._ssh_hosts,
+                state="readonly",
+                style="Porcelain.TCombobox",
+                font=self._font(),
+            )
+            self._cb_ssh.pack(fill="x", padx=px(15), pady=px(5))
+            self._button(sidebar, "导入所选主机", self._on_import_ssh_host, "Soft").pack(
+                fill="x", padx=px(15), pady=(px(5), px(18))
+            )
+        else:
+            self._label(sidebar, "未找到可导入的主机\n~/.ssh/config", size=12, justify="left").pack(
+                anchor="w", padx=px(18), pady=(0, px(20))
+            )
+
+    def _build_form(self, body) -> None:
+        px = self._px
+        self._var_name, self._var_host, self._var_port, self._var_user = (
+            tk.StringVar(self.win) for _ in range(4)
+        )
+        self._var_auth, self._var_key, self._var_known_hosts = (tk.StringVar(self.win) for _ in range(3))
+        self._password = tk.StringVar(self.win)
+        self._passphrase = tk.StringVar(self.win)
+        self._var_eda = tk.BooleanVar(self.win, True)
+        self._var_name.trace_add("write", self._rename_profile)
+        for var in (
+            self._var_host,
+            self._var_port,
+            self._var_user,
+            self._var_auth,
+            self._var_key,
+            self._var_known_hosts,
+        ):
+            var.trace_add("write", self._target_changed)
+            var.trace_add("write", self._reset_feedback)
+        for secret in (self._password, self._passphrase):
+            secret.trace_add("write", self._reset_feedback)
+
+        container = tk.Frame(body, bg=WHITE)
+        container.pack(side="left", fill="both", expand=True)
+        canvas = tk.Canvas(container, bd=0, bg=WHITE, highlightthickness=0, width=1, height=1)
+        scrollbar = ttk.Scrollbar(container, orient="vertical", command=canvas.yview)
+        canvas.configure(yscrollcommand=scrollbar.set)
+        canvas.pack(side="left", fill="both", expand=True)
+        page = tk.Frame(canvas, bg=WHITE)
+        item = canvas.create_window(0, 0, anchor="nw", window=page)
+        form = tk.Frame(page, bg=WHITE)
+        form.pack(fill="x", padx=px(26), pady=px(16))
+        form.columnconfigure(1, weight=1)
+
+        def section(row, label):
+            self._label(form, label, size=14, bold=True, color=INK).grid(
+                row=row, column=0, columnspan=2, sticky="w", pady=(0, px(6))
+            )
+
+        def field(row, title):
+            label = self._label(form, title, color=SLATE)
+            label.grid(row=row, column=0, sticky="w", padx=(0, px(20)))
+            line = tk.Frame(form, bg=WHITE)
+            line.grid(row=row, column=1, sticky="ew", pady=px(4))
+            return label, line
+
+        def entry(line, var, mono=False, width=1, secret=False):
+            box = ttk.Entry(
+                line,
+                textvariable=var,
+                style="Porcelain.TEntry",
+                font=self._font(14 if mono else 13, mono=mono),
+                width=width,
+                show="•" if secret else "",
+                exportselection=not secret,
+            )
+            box.pack(side="left", fill="x", expand=width == 1)
+            return box
+
+        section(0, "基本信息")
+        _, line = field(1, "配置名称")
+        self._entry_name = entry(line, self._var_name)
+        _, line = field(2, "主机地址")
+        self._entry_host = entry(line, self._var_host, True)
+        self._label(line, "端口", color=SLATE).pack(side="left", padx=(px(14), px(8)))
+        self._entry_port = entry(line, self._var_port, True, 6)
+        _, line = field(3, "SSH 用户名")
+        self._entry_user = entry(line, self._var_user, True)
+
+        tk.Frame(form, bg=LINE, height=1).grid(row=4, column=0, columnspan=2, sticky="ew", pady=px(13))
+        section(5, "身份验证")
+        _, line = field(6, "认证方式")
+        self._cb_auth = ttk.Combobox(
+            line,
+            textvariable=self._var_auth,
+            values=list(AUTH_CODE_TO_LABEL.values()),
+            state="readonly",
+            style="Porcelain.TCombobox",
+            font=self._font(),
+            width=1,
+        )
+        self._cb_auth.pack(fill="x")
+        self._cb_auth.bind("<<ComboboxSelected>>", self._on_auth_changed)
+        self._key_label, self._key_line = field(7, "私钥文件")
+        self._entry_key = entry(self._key_line, self._var_key, True)
+        self._button(self._key_line, "浏览…", self._on_browse_key).pack(side="left", padx=(px(8), 0))
+        self._lbl_secret, self._secret_line = field(8, "私钥口令")
+        self._entry_secret = entry(self._secret_line, self._passphrase, True, secret=True)
+        self._credential_hint = self._label(form, "口令可留空，仅在本次运行中使用。", size=12)
+        self._credential_hint.grid(row=9, column=1, sticky="w", pady=(0, px(5)))
+        _, line = field(10, "主机密钥文件")
+        self._entry_kh = entry(line, self._var_known_hosts, True)
+        self._button(line, "浏览…", self._on_browse_kh).pack(side="left", padx=(px(8), 0))
+        self._label(form, "严格校验主机密钥，留空使用 ~/.ssh/known_hosts。", size=12).grid(
+            row=11, column=1, sticky="w"
+        )
+        tk.Frame(form, bg=LINE, height=1).grid(row=12, column=0, columnspan=2, sticky="ew", pady=px(13))
+        ttk.Checkbutton(
+            form,
+            text="  监控 Spectre / Maestro 仿真进度和预计剩余时间",
+            variable=self._var_eda,
+            style="Porcelain.TCheckbutton",
+            cursor="hand2",
+        ).grid(row=13, column=0, columnspan=2, sticky="w")
+        self._label(form, "没有仿真任务时显示活跃进程。", size=12).grid(
+            row=14, column=0, columnspan=2, sticky="w", padx=px(24), pady=(px(3), 0)
+        )
+
+        # Keep the action bar reachable at small desktop sizes and high system DPI.
+        page.update_idletasks()
+        canvas.configure(height=page.winfo_reqheight())
+
+        def resize(_event=None):
+            height = page.winfo_reqheight()
+            canvas.itemconfigure(item, width=canvas.winfo_width())
+            canvas.configure(scrollregion=(0, 0, canvas.winfo_width(), height))
+            if height > canvas.winfo_height() + 1:
+                scrollbar.pack(side="right", fill="y")
+            else:
+                scrollbar.pack_forget()
+                canvas.yview_moveto(0)
+
+        canvas.bind("<Configure>", resize)
+        page.bind("<Configure>", resize)
+
+        def wheel(event):
+            if scrollbar.winfo_ismapped() and str(event.widget).startswith(str(page)):
+                delta = getattr(event, "delta", 0)
+                canvas.yview_scroll(-1 if delta > 0 or event.num == 4 else 1, "units")
+
+        for seq in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+            self.win.bind(seq, wheel)
+
+        def reveal(event):
+            if not scrollbar.winfo_ismapped() or not str(event.widget).startswith(str(form)):
+                return
+            widget = event.widget
+            y = widget.winfo_rooty() - page.winfo_rooty()
+            top = canvas.canvasy(0)
+            bottom = y + widget.winfo_height() + px(6)
+            if y < top:
+                canvas.yview_moveto(max(0, y - px(6)) / page.winfo_height())
+            elif bottom > top + canvas.winfo_height():
+                canvas.yview_moveto((bottom - canvas.winfo_height()) / page.winfo_height())
+
+        self.win.bind("<FocusIn>", reveal)
 
     def _refresh_profile_list(self) -> None:
-        self._profile_listbox.delete(0, tk.END)
-        for p in self._working_cfg.profiles:
-            label = p.display_name()
-            if p.host and p.host != label:
-                label = f"{label} ({p.host})"
-            self._profile_listbox.insert(tk.END, label)
-        if self._working_cfg.profiles:
-            idx = max(0, min(self._selected_idx, len(self._working_cfg.profiles) - 1))
-            self._selected_idx = idx
-            self._profile_listbox.selection_clear(0, tk.END)
-            self._profile_listbox.selection_set(idx)
-            self._profile_listbox.activate(idx)
+        profiles = self._working_cfg.profiles
+        self._list_title.configure(text=f"服务器  ·  {len(profiles)}")
+        self._delete_btn.configure(state="normal" if len(profiles) > 1 else "disabled")
+        self._profiles.delete(*self._profiles.get_children())
+        for i, profile in enumerate(profiles):
+            self._profiles.insert(
+                "", "end", iid=str(i), text="  " + profile.display_name(), image=self._profile_icon
+            )
+        selected = str(self._selected_idx)
+        self._profiles.selection_set(selected)
+        self._profiles.focus(selected)
+        self._profiles.see(selected)
+
+    def _rename_profile(self, *_args) -> None:
+        if not self._syncing_form:
+            label = self._var_name.get().strip() or self._var_host.get().strip() or "未命名服务器"
+            self._profiles.item(str(self._selected_idx), text="  " + label)
 
     def _save_form_to_index(self, idx: int) -> None:
         if self._syncing_form or not (0 <= idx < len(self._working_cfg.profiles)):
@@ -520,7 +686,7 @@ class SettingsDialog:
         prof.auth_method = auth_code
         prof.key_filename = self._var_key.get().strip()
         prof.known_hosts_path = self._var_known_hosts.get().strip()
-        prof.strict_host_key = bool(self._var_strict_kh.get())
+        prof.strict_host_key = True
         prof.enable_eda_plugin = bool(self._var_eda.get())
 
         if auth_code == "password":
@@ -543,54 +709,49 @@ class SettingsDialog:
             self._var_auth.set(AUTH_CODE_TO_LABEL.get(prof.auth_method, AUTH_CODE_TO_LABEL["auto"]))
             self._var_key.set(prof.key_filename)
             self._var_known_hosts.set(prof.known_hosts_path)
-            self._var_strict_kh.set(prof.strict_host_key)
             self._var_eda.set(prof.enable_eda_plugin)
 
             pw, pp = self._draft_secrets.get(idx, ("", ""))
             self._password.set(pw if prof.auth_method == "password" else "")
             self._passphrase.set(pp if prof.auth_method in ("auto", "key") else "")
             self._update_auth_field_states()
-            self._set_test_status("点击测试只读 SSH 连通性与远端 Python 3 环境", TXT_MUTED)
         finally:
             self._syncing_form = False
+        self._reset_feedback()
 
     def _update_auth_field_states(self) -> None:
         code = AUTH_LABEL_TO_CODE.get(self._var_auth.get(), "auto")
-        self._entry_secret.configure(textvariable=self._password if code == "password" else self._passphrase)
-        if code == "password":
-            self._entry_key.configure(state=tk.DISABLED)
-            self._btn_browse_key.configure(state=tk.DISABLED)
-            self._entry_secret.configure(state=tk.NORMAL)
-            self._lbl_secret.configure(text="登录密码")
-        elif code == "agent":
-            self._entry_key.configure(state=tk.DISABLED)
-            self._btn_browse_key.configure(state=tk.DISABLED)
-            self._entry_secret.configure(state=tk.DISABLED)
-            self._lbl_secret.configure(text="口令 / 密码")
-        elif code == "key":
-            self._entry_key.configure(state=tk.NORMAL)
-            self._btn_browse_key.configure(state=tk.NORMAL)
-            self._entry_secret.configure(state=tk.NORMAL)
-            self._lbl_secret.configure(text="私钥口令（可选）")
+        self._entry_secret.configure(
+            textvariable=self._password if code == "password" else self._passphrase
+        )
+        self._lbl_secret.configure(text="登录密码" if code == "password" else "私钥口令")
+        for widget in (self._key_label, self._key_line):
+            if code in ("auto", "key"):
+                widget.grid()
+            else:
+                widget.grid_remove()
+        for widget in (self._lbl_secret, self._secret_line):
+            if code == "agent":
+                widget.grid_remove()
+            else:
+                widget.grid()
+        if code == "agent":
+            hint = "使用 SSH Agent 中已加载的密钥。"
+        elif code == "password":
+            hint = "密码仅在本次运行中使用，不会保存到磁盘。"
         else:
-            self._entry_key.configure(state=tk.NORMAL)
-            self._btn_browse_key.configure(state=tk.NORMAL)
-            self._entry_secret.configure(state=tk.NORMAL)
-            self._lbl_secret.configure(text="私钥口令（可选）")
-
-    # ---------- UI Event Handlers ----------
+            hint = "口令可留空，仅在本次运行中使用。"
+        self._credential_hint.configure(text=hint)
 
     def _on_select_profile(self, _event=None) -> None:
-        sel = self._profile_listbox.curselection()
-        if not sel:
-            return
-        new_idx = int(sel[0])
-        if new_idx == self._selected_idx:
+        selected = self._profiles.selection()
+        if not selected or int(selected[0]) == self._selected_idx:
             return
         self._save_form_to_index(self._selected_idx)
-        self._selected_idx = new_idx
-        self._refresh_profile_list()
-        self._load_form_from_index(new_idx)
+        previous = self._working_cfg.profiles[self._selected_idx]
+        self._profiles.item(str(self._selected_idx), text="  " + previous.display_name())
+        self._selected_idx = int(selected[0])
+        self._load_form_from_index(self._selected_idx)
 
     def _on_add_profile(self) -> None:
         self._save_form_to_index(self._selected_idx)
@@ -602,10 +763,13 @@ class SettingsDialog:
         self._refresh_profile_list()
         self._load_form_from_index(self._selected_idx)
         self._entry_name.focus_set()
+        self._entry_name.selection_range(0, tk.END)
 
     def _on_delete_profile(self) -> None:
         if len(self._working_cfg.profiles) <= 1:
-            messagebox.showinfo("提示", "至少保留一个服务器配置项，您可以直接编辑当前项。", parent=self.win)
+            messagebox.showinfo(
+                "提示", "至少保留一个服务器配置项，您可以直接编辑当前项。", parent=self.win
+            )
             return
         del self._working_cfg.profiles[self._selected_idx]
         # Re-index secrets map
@@ -627,7 +791,7 @@ class SettingsDialog:
         try:
             resolved = resolve_ssh_config_host(alias)
         except ValueError:
-            self._set_test_status("无法安全解析 SSH 配置", ACCENT_AMBER)
+            self._set_test_status("无法安全解析 SSH 配置", WARN)
             return
         self._target_changed()
         self._var_key.set("")
@@ -649,7 +813,7 @@ class SettingsDialog:
         self._save_form_to_index(self._selected_idx)
         # Import a fixed snapshot. Future SSH config edits must not retarget credentials.
         self._refresh_profile_list()
-        self._set_test_status(f"已从 ~/.ssh/config 导入主机 '{alias}'，可点击测试连接", ACCENT_BLUE)
+        self._set_test_status(f"已从 ~/.ssh/config 导入主机 '{alias}'，可点击测试连接", BLUE_TEXT)
 
     def _target_changed(self, *_args) -> None:
         if not self._syncing_form:
@@ -687,52 +851,77 @@ class SettingsDialog:
         if not self._closed:
             self._lbl_test_status.configure(text=text, fg=fg)
 
+    def _reset_feedback(self, *_args) -> None:
+        if self._closed:
+            return
+        self._revision += 1
+        if not self._syncing_form:
+            for entry in (self._entry_host, self._entry_port, self._entry_user):
+                entry.state(["!invalid"])
+            self._set_test_status(TEST_HINT, SOFT)
+
+    def _valid_target(self) -> bool:
+        raw_port = self._var_port.get().strip()
+        checks = (
+            (self._entry_host, self._var_host.get().strip(), "请填写主机地址。"),
+            (
+                self._entry_port,
+                raw_port.isdecimal() and len(raw_port) <= 5 and 1 <= int(raw_port) <= 65535,
+                "端口应为 1 到 65535 之间的整数。",
+            ),
+            (self._entry_user, self._var_user.get().strip(), "请填写 SSH 用户名。"),
+        )
+        for entry, valid, message in checks:
+            if not valid:
+                entry.state(["invalid"])
+                entry.focus_set()
+                self._set_test_status(message, RED)
+                return False
+        return True
+
     def _on_test_connection(self) -> None:
-        if self._testing:
+        if self._testing or not self._valid_target():
             return
         self._save_form_to_index(self._selected_idx)
         prof = copy.deepcopy(self._working_cfg.profiles[self._selected_idx])
         pw, pp = self._draft_secrets.get(self._selected_idx, ("", ""))
-
-        if not prof.host or not prof.username:
-            self._set_test_status("请先填写主机地址和 SSH 用户名", ACCENT_AMBER)
-            return
-
         self._testing = True
-        self._btn_test.configure(state=tk.DISABLED, text="测试中...")
-        self._set_test_status("正在建立只读 SSH 连接并检查远端 Python 3...", ACCENT_BLUE)
+        self._btn_test.configure(state=tk.DISABLED, text="测试中…")
+        self._set_test_status("正在检查 SSH 连接和远端 Python 环境…", BLUE_TEXT)
 
-        def _worker() -> None:
-            ok, msg = test_ssh_connection(prof, password=pw, passphrase=pp, timeout=8.0)
+        # Tk may be in wait_window on first launch. Only the GUI thread may touch widgets.
+        result = queue.SimpleQueue()
+        revision = self._revision
 
-            def _finish() -> None:
-                self._testing = False
-                if self._closed:
-                    return
-                self._btn_test.configure(state=tk.NORMAL, text="一键测试连接")
-                self._set_test_status(msg, ACCENT_GREEN if ok else ACCENT_RED)
-
+        def worker():
             try:
-                self.win.after(0, _finish)
+                result.put(test_ssh_connection(prof, password=pw, passphrase=pp, timeout=8.0))
             except Exception:
-                pass
+                result.put((False, "连接测试失败，请检查服务器设置。"))
 
-        threading.Thread(target=_worker, name="simorb-test-ssh", daemon=True).start()
+        def finish():
+            if self._closed:
+                return
+            try:
+                ok, msg = result.get_nowait()
+            except queue.Empty:
+                self.win.after(80, finish)
+                return
+            self._testing = False
+            self._btn_test.configure(state=tk.NORMAL, text="测试连接")
+            if revision == self._revision:
+                self._set_test_status(msg, GREEN if ok else RED)
+
+        threading.Thread(target=worker, name="simorb-test-ssh", daemon=True).start()
+        self.win.after(80, finish)
 
     def _on_save(self) -> None:
+        if not self._valid_target():
+            return
         self._save_form_to_index(self._selected_idx)
         active = self._working_cfg.profiles[self._selected_idx]
-        if not active.is_configured():
-            messagebox.showwarning(
-                "信息不完整",
-                "当前选中的服务器必须填写「主机地址」与「SSH 用户名」。",
-                parent=self.win,
-            )
-            return
-
-        # Rebuild credentials keyed by final normalized profile names
-        self._working_cfg.active_profile = active.display_name()
         self._working_cfg.normalize()
+        self._working_cfg.active_profile = active.display_name()
 
         creds = RuntimeCredentials()
         for idx, prof in enumerate(self._working_cfg.profiles):

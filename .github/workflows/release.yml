@@ -1,4 +1,4 @@
-name: Release Windows Portable Binary
+name: Release portable archives
 on:
   push:
     tags: ["v*"]
@@ -9,45 +9,40 @@ permissions:
 
 jobs:
   build:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.11.9"
-      - run: python scripts/audit_leaks.py
-      - run: 'python -m pip install --require-hashes --only-binary=:all: -r requirements.lock'
-      - run: python -m pytest -q
-      - shell: pwsh
-        run: |
-          .\scripts\build_exe.ps1 -MakePortableZip
-          $file = Get-Item dist/SimOrb-windows-x64-portable.zip
-          $hash = (Get-FileHash -Algorithm SHA256 $file.FullName).Hash.ToLowerInvariant()
-          "$hash  $($file.Name)" | Set-Content -Encoding ascii dist/SHA256SUMS.txt
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: portable
-          if-no-files-found: error
-          path: |
-            dist/SimOrb-windows-x64-portable.zip
-            dist/SHA256SUMS.txt
+    uses: ./.github/workflows/ci.yml
   publish:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     environment: release
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: portable
-      - name: Verify and publish the reviewed archive
+          pattern: portable-*
+          merge-multiple: true
+      - name: Verify both checksums and tag before publishing
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
+          tag=$GITHUB_REF_NAME
+          [[ "$tag" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)(-rc([1-9][0-9]*))?$ ]] || exit 1
+          version=${BASH_REMATCH[1]}
+          if [[ -n "${BASH_REMATCH[2]}" ]]; then
+            version+="rc${BASH_REMATCH[3]}"
+            flags=(--prerelease --latest=false)
+          else
+            flags=(--latest)
+          fi
+          linux="SimOrb-$version-linux-x86_64.tar.gz"
+          windows="SimOrb-$version-windows-x86_64.zip"
+          sha256sum "$linux" "$windows" > SHA256SUMS.txt
+          cat linux.sha256 windows.sha256 | cmp - SHA256SUMS.txt
           sha256sum --strict -c SHA256SUMS.txt
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes SimOrb-windows-x64-portable.zip SHA256SUMS.txt
+          gh release create "$tag" "$linux" "$windows" SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --title "SimOrb $tag" \
+            --notes-file RELEASE.md "${flags[@]}"

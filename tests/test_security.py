@@ -107,7 +107,7 @@ def test_errors_are_fixed_messages():
 
 def test_setup_failure_closes_client(monkeypatch):
     client = Mock()
-    client.exec_command.side_effect = TimeoutError()
+    client.get_transport.return_value.open_session.return_value.exec_command.side_effect = TimeoutError()
     monkeypatch.setattr(ssh, "open_ssh_client", lambda *args, **kwargs: client)
     collector = ssh.SSHMetricsCollector(config.AppConfig(), lambda snap: None)
     with pytest.raises(TimeoutError):
@@ -209,10 +209,20 @@ def test_release_permissions_and_pins():
     workflows = audit.ROOT / ".github/workflows"
     for path in workflows.glob("*.yml"):
         text = path.read_text("utf-8")
-        assert "persist-credentials: false" in text
-        assert all(re.fullmatch(r"[\w/-]+@[a-f0-9]{40}", use) for use in re.findall(r"uses: (\S+)", text))
+        for action in re.findall(r"uses: (\S+)", text):
+            if action == "./.github/workflows/ci.yml" and path.name == "release.yml":
+                continue  # A local reusable workflow runs at the caller's exact commit.
+            assert re.fullmatch(r"[\w/-]+@[a-f0-9]{40}", action)
         assert "contents: write" not in text.split("  publish:")[0]
-        assert "--require-hashes" in text
+        if path.name == "ci.yml":
+            assert "persist-credentials: false" in text and "--require-hashes" in text
+            assert "scripts/check_distribution.py linux" in text
+            assert "scripts/check_distribution.py windows" in text
+        else:
+            assert "uses: ./.github/workflows/ci.yml" in text and "needs: build" in text
+            assert "github.event_name == 'push'" in text
+            assert "flags=(--prerelease --latest=false)" in text and "flags=(--latest)" in text
+            assert "cat linux.sha256 windows.sha256 | cmp - SHA256SUMS.txt" in text
 
 def test_malformed_host_keys_rejected(tmp_path):
     path = tmp_path / "trust"
@@ -261,6 +271,7 @@ def test_probe_filters_identity_and_file_type():
 def test_startup_log_does_not_copy_exception(tmp_path, monkeypatch):
     from simorb import main
     from types import SimpleNamespace
+    monkeypatch.setattr(main, "LINUX_DESKTOP", False)
     monkeypatch.setattr(main, "_acquire_single_instance", lambda *args: object())
     monkeypatch.setattr(main, "_release_single_instance", lambda *_: None)
     monkeypatch.setattr(main, "get_error_log_path", lambda: tmp_path / "error")

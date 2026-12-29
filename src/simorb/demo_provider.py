@@ -11,7 +11,7 @@ import threading
 import time
 from typing import Callable, List, Optional, Tuple
 
-from simorb.collector import JobItem, ServerSnapshot
+from simorb.telemetry import JobItem, ServerSnapshot
 from simorb.spectre_parser import fmt_sim_pair
 
 DEMO_MODES = ("eda", "general")

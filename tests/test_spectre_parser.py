@@ -154,9 +154,8 @@ class TestSafeProcessLabelingAndRemoteParity:
         compile(REMOTE_PROBE_PY, "<remote_probe_full>", "exec")
 
         # 2. Execute pure helper definitions (cross-platform slice) and check parity
-        start = REMOTE_PROBE_PY.index("SI_SCALE = {")
-        end = REMOTE_PROBE_PY.index("@contextmanager")
-        header_code = "import os, re\n" + REMOTE_PROBE_PY[start:end]
+        end = REMOTE_PROBE_PY.index("from contextlib import contextmanager")
+        header_code = REMOTE_PROBE_PY[:end]
         ns = {}
         exec(compile(header_code, "<remote_probe_helpers>", "exec"), ns, ns)
 

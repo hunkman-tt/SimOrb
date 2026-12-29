@@ -2,165 +2,116 @@
 
 # SimOrb
 
-**Frost Porcelain Windows Floating Orb for Read-Only SSH Linux Monitoring & Live Cadence Spectre / Maestro ETA**
+**Keep an eye on Spectre progress, estimated time remaining and server load from Windows or Linux.**
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-2563EB.svg)](LICENSE)
-[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-059669.svg)](pyproject.toml)
-[![Platform: Windows 10/11](https://img.shields.io/badge/Platform-Windows%2010%2F11-0F172A.svg)](#quick-start)
-[![Zero Remote Agent](https://img.shields.io/badge/Remote-Zero%20Agent%20%7C%20Read--Only-7C3AED.svg)](#security--read-only-architecture)
+[![CI](https://github.com/hunkman-tt/SimOrb/actions/workflows/ci.yml/badge.svg)](https://github.com/hunkman-tt/SimOrb/actions/workflows/ci.yml)
+[![MIT](https://img.shields.io/badge/License-MIT-2563EB.svg)](LICENSE)
+[![Windows and Linux](https://img.shields.io/badge/Windows%20%7C%20Linux-x86__64-0F766E.svg)](#downloads)
 
-[简体中文](README.md) | **English**
+[简体中文](README.md) · **English** · [Releases](https://github.com/hunkman-tt/SimOrb/releases)
 
-<br/>
-
-![SimOrb Showcase](docs/images/demo_hero.png)
-
-*Rendered offline via `python -m simorb --demo`: 56×56 Frost Porcelain Floating Orb (left), Cadence Spectre/Maestro Live ETA mode (center), and General Linux / AI / HPC Top-Process fallback mode (right).*
+![Orb, simulation details and general workloads using synthetic data](docs/images/demo_hero.png)
 
 </div>
 
----
+Start a simulation, switch back to your schematic and check progress without reopening the log. SimOrb displays CPU use in a 56-pixel floating orb. Click it to see free cores, your share of the load, active jobs and the current simulation stage.
 
-## Why SimOrb?
+## Downloads
 
-Working on shared high-core Linux servers (IC simulation clusters, HPC nodes, AI workstations) comes with recurring friction:
-- Checking **how many cores are actually free** without switching windows to run `htop`;
-- Seeing **your own core usage vs. other users' load** at a glance on shared multi-tenant servers;
-- Monitoring long **Cadence Spectre / APS / Maestro** transient runs—**live progress bar, smoothed ETA, and slow-timestep stall warnings**—without touching Virtuoso or installing anything on the server;
-- Operating strictly with **zero root privileges and zero remote agents**.
+**v1.1.0** adds a native Linux desktop app, offline local monitoring and automatic SSH reconnection. Both portable builds run as an ordinary user without installing Python. The interface is in Chinese.
 
-**SimOrb** solves this over a **single persistent, strictly read-only SSH connection**: collapsed into a crisp **56 × 56 px ceramic floating orb** showing only CPU% and a dual-tone progress ring, expanding on click into a **2× supersampled Frost Porcelain telemetry card**.
+| Where you work | Package | How it connects |
+| --- | --- | --- |
+| On the Linux server or its VNC desktop | [Linux x86-64](https://github.com/hunkman-tt/SimOrb/releases/download/v1.1.0/SimOrb-1.1.0-linux-x86_64.tar.gz) | Local by default. Works fully offline with no SSH connection. |
+| On a Linux desktop with jobs on another node | [Linux x86-64](https://github.com/hunkman-tt/SimOrb/releases/download/v1.1.0/SimOrb-1.1.0-linux-x86_64.tar.gz) | Configure SSH to the actual compute node. |
+| On Windows 10 or 11 x64 | [Windows x64](https://github.com/hunkman-tt/SimOrb/releases/download/v1.1.0/SimOrb-1.1.0-windows-x86_64.zip) | Monitor a Linux host over SSH. |
 
-| Feature | Web Dashboards | Terminal Monitors (`htop`/`btop`) | **SimOrb** |
-| :--- | :--- | :--- | :--- |
-| Remote setup | Server agent / root required | Keeps terminal window open | **Zero agent, zero root, only standard `python3`** |
-| Desktop footprint | Full browser tab / window | Large console window | **56×56 true circular floating orb (per-pixel alpha)** |
-| Shared-server clarity | Machine-wide focus | Manual per-user filtering | **4-quadrant split: Total / Mine / Others / Idle cores** |
-| Cadence EDA plugin | None | None | **Non-invasive `spectre.out` SI-prefix (`u%/m%/n%`) progress, Maestro `TB#point` naming, hybrid ETA & slow-step alert** |
-| General Linux support | General | General | **Automatic fallback to current user's Top active processes (Python, PyTorch, MATLAB, compilers, etc.)** |
+Download [SHA256SUMS.txt](https://github.com/hunkman-tt/SimOrb/releases/download/v1.1.0/SHA256SUMS.txt) alongside your package. Follow local policy when transferring the files to an isolated network. SSH needs a reachable host with Python 3, and works on an intranet without internet access. VNC, license servers and shared storage have their own requirements.
 
----
+## Linux and VNC
 
-## Highlights
+Run these commands from the download folder in the target desktop session. Use a fresh directory on a filesystem that permits execution. Keep the extracted tree intact.
 
-### 1. Frost Porcelain Floating Orb (Win32 `UpdateLayeredWindow` Per-Pixel Alpha)
+```sh
+pkg=SimOrb-1.1.0-linux-x86_64.tar.gz
+awk -v name="$pkg" '$2 == name' SHA256SUMS.txt | sha256sum -c - &&
+  tar -xzf "$pkg" &&
+  cd SimOrb &&
+  ./SimOrb --check &&
+  ./SimOrb
+```
+
+- Requires an ordinary user, X11 with XKEYBOARD (XKB), readable procfs and desktop libraries. Tested on CentOS 7.9 with glibc 2.17 and TigerVNC 1.8.0. Compatibility with an older OS does not imply ongoing security support.
+- Compositing enables soft transparency. Without it, X Shape clips the orb where available. XEmbed trays can hide and restore the orb. A tray is optional. Drag between displays to save a new position.
+- A terminal alone, native Wayland and legacy VNC servers without XKB are unsupported. If Tk cannot open, check `DISPLAY` and the XKEYBOARD extension in `xdpyinfo` inside the desktop session. Keep X11 access controls enabled.
+- Launching without arguments always starts local monitoring. If your jobs run on another host, use `./SimOrb --config` to configure SSH and `./SimOrb --ssh` to reuse the selected profile. No scheduler integration is required or provided.
+
+## Windows
+
+In PowerShell, compare the hash against the matching ZIP entry before extracting.
+
+```powershell
+Get-FileHash .\SimOrb-1.1.0-windows-x86_64.zip -Algorithm SHA256
+Get-Content .\SHA256SUMS.txt
+```
+
+Open `SimOrb.exe`. The first launch opens connection settings. Use the tray to restore the window or enable optional startup at sign-in. To upgrade, exit the previous version and extract the new archive into a fresh directory.
+
+## Connecting over SSH
+
+1. Verify the host fingerprint with your administrator and add the trusted key to `known_hosts`. A custom host key file is an independent trust store.
+2. Right-click the orb and open connection settings. Enter the hostname, port and username or import supported fields from `~/.ssh/config`. Choose a private key, passphrase-protected key, SSH agent or session password.
+3. Test, then save and connect. Monitor one host at a time. Network failures trigger retries after 1, 2, 4, 8, 16 and then 30 seconds. Authentication errors, host key changes and invalid frames require manual review.
+
+<img src="docs/images/demo_settings.png" width="720" alt="Connection settings with synthetic data">
+
+## Reading the orb
+
+![CPU usage thresholds](docs/images/demo_orb_states.png)
+
+- The orb shows total CPU utilization. Blue marks your share and orange marks other load. Click to expand or collapse, drag to snap to an edge, or enable hover and pin the card.
+- The card shows core usage, memory, load and recent trends. Spectre, APS and Maestro workloads can show transient progress, simulation time, step size, estimates and slow-step warnings. The parser handles SI-prefixed percentages. Some stages such as PSS may show only a stage label. Estimates need samples and may change.
+- With no relevant EDA jobs, the card shows your active processes, PIDs, threads, CPU and memory. Digital regression pass/fail parsing is outside this release.
 
 <p align="center">
-  <img src="docs/images/demo_orb_states.png" alt="SimOrb Load Tiers" width="420"/>
+  <img src="docs/images/demo_eda_panel.png" width="46%" alt="Simulation progress">
+  <img src="docs/images/demo_general_panel.png" width="46%" alt="General processes">
 </p>
 
-- **Zero clutter when collapsed**: Displays only total CPU% (Emerald `<40%`, Amber `40–75%`, Orange `75–90%`, Red `>=90%`) framed by a slim dual-tone perimeter ring (**Cobalt = your cores**, **Amber = other load**, Slate = idle).
-- **2× full-canvas supersampling**: Typography and vector rings are rendered at 2× resolution and Lanczos-downsampled for razor-sharp output across DPI scales.
-- **Snap-to-edge & native Win32 system tray**: Drag anywhere with magnetic edge snapping and remembered coordinates; lives quietly in the tray with zero taskbar clutter and full light-mode context menu (multi-server switching, refresh interval, opacity, topmost, hover-expand, Windows autostart).
+## Command line
 
-### 2. Dual Workload Modes: Cadence EDA Plugin + General Process Fallback
+Use `./SimOrb` on Linux, `.\SimOrb.exe` on Windows or `python -m simorb` from an installed source checkout.
 
-- **Cadence Spectre / APS / Maestro Plugin**:
-  - Full Spectre 23.1+ SI-prefix percentage parsing (`569 u%`, `5.0 m%`, `31.1 n%`, `27.1 %`);
-  - Automatic Maestro `TB#point` extraction (e.g. `TB_LDO_TRAN#1`) and batch run folder naming;
-  - **Hybrid smoothed ETA**: blends overall average rate with a 90s sliding window (`0.45 / 0.55`) plus EMA smoothing, triggering an **amber slow-step warning pill** if progress stalls `>=25s` while actively burning CPU;
-  - Header batch ETA rollup (`~18m`) plus `PSS / HB / DC / AC` stage indicators and `Virtuoso / Calibre` counts.
-- **General Linux / AI / HPC Fallback**:
-  - Live jobs show the kernel process name (comm) without reading command arguments. Offline examples use fictional labels.
+| Arguments | Purpose |
+| --- | --- |
+| `--demo` or `--demo --demo-mode general` | Offline synthetic workloads without SSH |
+| `--config` or `--profile "Lab"` | Open settings or select a saved profile |
+| `--local`, `--ssh` or `--check` | Linux only. Local, selected SSH host or diagnostic check |
+| `--export-demo-shots shots` or `--version` | Export demo screenshots or report the version |
+| `--licenses` | View the embedded notices on Windows |
 
-### 3. Light-Mode Connection Settings GUI & Offline `--demo` Mode
+## Privacy and security
 
-- Automatically opens on first run (and anytime via right-click → **Connection Settings** or the card footer):
-  - One-click import from local **`~/.ssh/config`**;
-  - **Multi-server Profile** management & instant right-click switching;
-  - **SSH private keys (with optional in-memory passphrase)**, **SSH Agent**, and **in-memory password login**;
-  - Host-key verification is mandatory. Unknown and changed keys stop the connection.
-  - Test SSH, Linux, Python and round-trip latency.
-- Built-in **`--demo` mode**: experience live animations offline without any server, switching freely between `eda` and `general` presets.
+The read-only probe uses system counters and processes belonging to the current Unix UID. Shared Unix accounts cannot distinguish individual people. The probe reads up to the last 10 KiB of a discovered `spectre.out`. General process names do not include command-line arguments. Use demo mode before sharing screenshots.
 
----
+SSH uses a single persistent connection. The remote host needs Python 3.6 or later, preferably a maintained release. The probe arrives over standard input, installs no service and exits on EOF, a quit request or 25 seconds of inactivity.
 
-## Quick Start
+Passwords and passphrases stay in the current process. Configuration includes hostnames, usernames and paths. Keep it private. Settings live under `%APPDATA%\SimOrb` on Windows or `$XDG_CONFIG_HOME/simorb` on Linux, defaulting to `~/.config/simorb`.
 
-### Option 1: Windows Portable Executable (Recommended)
+## Development and packaging
 
-1. Download and extract the full `SimOrb-windows-x64-portable.zip` from Releases and retain its licenses and sources.
-2. Double-click `SimOrb.exe` (zero console window; first run opens Connection Settings automatically);
-3. Try the offline demo immediately:
-   ```powershell
-   .\SimOrb.exe --demo
-   ```
+Use a virtual environment with Tk and Python 3.10 or later. Portable builds need none of these setup commands.
 
-### Option 2: Run from Source (Python 3.10+)
-
-```powershell
-# Download and extract this repository before entering its directory.
-cd SimOrb
-pip install -r requirements.txt
-
-# Offline Demo Mode (use --demo-mode general for Linux/AI process view)
-$env:PYTHONPATH = "src"
-python -m simorb --demo
-
-# Launch normally (opens Connection Settings on first run)
-python -m simorb
-```
-
-Or install in editable mode:
-
-```powershell
-pip install -e .
-simorb --demo
-```
-
-### Optional: HarmonyOS Sans SC Typography
-
-Proprietary `.ttf` font files are **never** committed to this repository. SimOrb gracefully falls back to Windows system fonts (`Noto Sans SC`, `Microsoft YaHei`, `Segoe UI`).
-
-To optionally download official **HarmonyOS Sans SC** fonts into `%APPDATA%\SimOrb\fonts\` for unified tabular-digit rendering:
-
-```powershell
-python scripts/download_fonts.py
-```
-
----
-
-## CLI Options
-
-| Flag | Description |
-| :--- | :--- |
-| `simorb` | Launch normally (single-instance guard brings existing orb to front) |
-| `simorb --demo` | Launch offline dynamic Demo Mode (isolated single-instance mutex) |
-| `simorb --demo --demo-mode general` | Launch Demo Mode with general Linux / AI workloads (`eda` by default) |
-| `simorb --config` | Open the Connection Settings GUI immediately on startup |
-| `simorb --profile "<name>"` | Start with a specific saved server profile |
-| `simorb --export-demo-shots <dir>` | Headlessly export high-DPI sanitized PNG showcase screenshots |
-| `simorb --version` | Print SimOrb version |
-
----
-
-## Security & Read-Only Architecture
-
-1. Isolated Python disables bytecode writes. The probe reads system metrics and same-UID process data. EDA discovery checks open files and working directories and reads up to 10 KiB from log tails. Custom log names may be missed.
-2. EOF and quit requests stop the probe. A 25-second watchdog covers waits and sampling. Uninterruptible kernel I/O can delay exit.
-3. Passwords and passphrases stay out of application settings and logs. Enter them again after changing the target or authentication method.
-4. Verify server keys through a trusted channel and provision `~/.ssh/known_hosts` before connecting. A custom file replaces this trust store. Legacy permissive settings migrate to strict mode. Import reads declarative fields and skips Match blocks, Include and executable directives.
-
----
-
-## Development, Testing & Building Portable EXE
-
-```powershell
+```sh
 python -m pip install --require-hashes --only-binary=:all: -r requirements.lock
-
-# 1. Pre-release zero-leak sanitization audit
+python -m pip install --no-deps --no-build-isolation -e .
+python -m simorb --demo
+python -m pytest -q
 python scripts/audit_leaks.py
-
-# 2. Full unit test suite
-pytest -v
-
-# 3. Build standalone Windows SimOrb.exe + portable zip
-.\scripts\build_exe.ps1 -MakePortableZip
 ```
 
----
+Build on Windows with `.\scripts\build_exe.ps1 -MakePortableZip`. On an x86-64 Linux build host with Python 3.11+, pip, curl, Docker, Xvfb and xauth, run `bash scripts/linux/ci.sh "$HOME/simorb-build-1.1.0"` with a new path. The script fetches verified inputs, builds in an offline EL7 container, then tests the extracted archive under Xvfb. Outputs are under `work/out/`. CI builds and checks both archives on main and release tags.
 
-## License & Third-Party Notices
+Windows uses system fonts by default. An optional local font installer is available via `python scripts/download_fonts.py`. The Linux package includes Noto Sans CJK SC.
 
-- Source code is licensed under the **[MIT License](LICENSE)**.
-- Third-party dependencies and optional font notices are listed in **[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)**.
+SimOrb is [MIT licensed](LICENSE). Retain the full archive, notices and source materials when redistributing. See [third-party notices](THIRD_PARTY_NOTICES.md).

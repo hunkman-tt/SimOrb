@@ -236,7 +236,8 @@ class ServerProfile:
 
     def credential_key(self) -> str:
         return json.dumps([self.display_name(), self.host, self.port, self.username,
-                           self.auth_method, self.key_filename, self.known_hosts_path])
+                           self.auth_method, self.key_filename, self.known_hosts_path,
+                           self.ssh_config_host, self.ssh_config_path])
 
     def is_configured(self) -> bool:
         return bool(self.host and self.username)
@@ -285,6 +286,7 @@ class AppConfig:
     # Remembered floating orb coordinates (None -> auto top-right)
     pos_x: Optional[int] = None
     pos_y: Optional[int] = None
+    linux_anchor: Optional[list] = None
 
     def normalize(self) -> "AppConfig":
         self.refresh_interval = max(0.5, min(30.0, float(self.refresh_interval)))
@@ -293,6 +295,11 @@ class AppConfig:
         self.snap_distance = max(0, min(60, int(self.snap_distance)))
         self.topmost = bool(self.topmost)
         self.hover_expand = bool(self.hover_expand)
+        anchor = self.linux_anchor
+        if not (isinstance(anchor, list) and len(anchor) == 3
+                and isinstance(anchor[0], str) and re.fullmatch(r"[0-9a-f]{16}", anchor[0])
+                and all(type(n) is int and abs(n) <= 65536 for n in anchor[1:])):
+            self.linux_anchor = None
 
         # Deduplicate profile names while preserving order
         deduped: List[ServerProfile] = []
@@ -409,6 +416,7 @@ def load_config(settings_path: Optional[Path] = None) -> AppConfig:
                     "history_points",
                     "pos_x",
                     "pos_y",
+                    "linux_anchor",
                 )
                 for field_name in scalar_fields:
                     if field_name in raw:
@@ -434,8 +442,10 @@ def save_config(cfg: AppConfig, settings_path: Optional[Path] = None) -> Path:
     """Persist user preferences atomically without ever writing passwords or passphrases."""
     cfg.normalize()
     path = settings_path or get_settings_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     payload = _strip_secrets(asdict(cfg))
+    if cfg.linux_anchor is None:
+        payload.pop("linux_anchor")
     stream = tempfile.NamedTemporaryFile(mode="w", dir=path.parent, encoding="utf-8",
                                          suffix=".json.tmp", delete=False)
     tmp = Path(stream.name)

@@ -17,6 +17,7 @@ from simorb.config import get_data_dir, get_error_log_path, get_wake_port_path
 from simorb.demo_provider import DEMO_MODES, build_demo_history, build_demo_snapshot
 from simorb.renderer import TelemetryRenderer
 
+LINUX_DESKTOP = sys.platform == "linux"
 MUTEX_NAME_LIVE = "Local\\SimOrb_SingleInstance_v1"
 MUTEX_NAME_DEMO = "Local\\SimOrb_Demo_v1"
 ERROR_ALREADY_EXISTS = 183
@@ -71,7 +72,9 @@ def export_demo_shots(out_dir: Path, scale: float = 1.5) -> List[Path]:
 
     # 1. EDA (Cadence Spectre / Maestro) Detail Panel
     snap_eda = build_demo_snapshot("eda", tick=2, now_ts=fixed_ts)
-    th_eda, mh_eda = build_demo_history("eda", points=48)
+    th_eda, mh_eda = build_demo_history("eda", points=47)
+    th_eda.append(snap_eda.total_pct)
+    mh_eda.append(snap_eda.my_pct)
     eda_res = renderer.render_detail(
         snap=snap_eda,
         total_hist=deque(th_eda, maxlen=60),
@@ -87,7 +90,9 @@ def export_demo_shots(out_dir: Path, scale: float = 1.5) -> List[Path]:
 
     # 2. General Linux / HPC / AI Top Active Processes Panel
     snap_gen = build_demo_snapshot("general", tick=2, now_ts=fixed_ts)
-    th_gen, mh_gen = build_demo_history("general", points=48)
+    th_gen, mh_gen = build_demo_history("general", points=47)
+    th_gen.append(snap_gen.total_pct)
+    mh_gen.append(snap_gen.my_pct)
     gen_res = renderer.render_detail(
         snap=snap_gen,
         total_hist=deque(th_gen, maxlen=60),
@@ -101,33 +106,27 @@ def export_demo_shots(out_dir: Path, scale: float = 1.5) -> List[Path]:
     p_gen = out_dir / "demo_general_panel.png"
     gen_bg.save(p_gen, format="PNG")
 
-    # 3. Floating Orb Trio Strip (Low / Medium / High Load)
+    # 3. Show each of the four load tiers at the same scale as the panels.
     orb_states = [
-        ("Low · <40%", 22.4, 14.0, 14.7),
-        ("Medium · 40-75%", 59.1, 28.4, 47.2),
-        ("High · >=75%", 86.5, 42.0, 68.7),
+        ("< 40%", 22.4, 14.0),
+        ("40 – 75%", 59.1, 28.4),
+        ("75 – 90%", 86.5, 42.0),
+        ("≥ 90%", 97.6, 56.0),
     ]
-    orb_imgs = []
-    for _lbl, tot_pct, my_c, oth_c in orb_states:
+    cell = renderer.s(106)
+    ow, oh = renderer.orb_size()
+    strip_bg = _make_studio_backdrop(cell * len(orb_states), oh + renderer.s(37))
+    sd = ImageDraw.Draw(strip_bg)
+    f_cap = renderer.fonts.get("ui_b", 5)
+    for idx, (label, tot_pct, my_c) in enumerate(orb_states):
         s = build_demo_snapshot("eda", tick=0, now_ts=fixed_ts)
         s.total_pct = tot_pct
         s.my_cores = my_c
-        s.other_cores = oth_c
-        orb_imgs.append(renderer.render_orb(s, expanded=False, paused=False, hovered=False).image)
-
-    ow, oh = orb_imgs[0].size
-    gap_orb = 54
-    pad_strip_x = 40
-    strip_w = pad_strip_x * 2 + ow * 3 + gap_orb * 2
-    strip_h = oh + 54
-    strip_bg = _make_studio_backdrop(strip_w, strip_h)
-    sd = ImageDraw.Draw(strip_bg)
-    f_cap = TelemetryRenderer(scale=scale * 0.42).fonts.get("ui_b", 9)
-    for idx, ((lbl, _, _, _), img) in enumerate(zip(orb_states, orb_imgs)):
-        x = pad_strip_x + idx * (ow + gap_orb)
-        strip_bg.alpha_composite(img, (x, 12))
-        tw = sd.textlength(lbl, font=f_cap)
-        sd.text((x + (ow - tw) / 2.0, 12 + oh + 6), lbl, font=f_cap, fill=(71, 85, 105, 255))
+        s.other_cores = s.logical_cpus * tot_pct / 100 - my_c
+        img = renderer.render_orb(s, expanded=False, paused=False, hovered=False).image
+        cx = idx * cell + cell // 2
+        strip_bg.alpha_composite(img, (cx - ow // 2, renderer.s(7)))
+        sd.text((cx, oh + renderer.s(16)), label, font=f_cap, fill="#52647C", anchor="mm")
     p_orb = out_dir / "demo_orb_states.png"
     strip_bg.save(p_orb, format="PNG")
 
@@ -149,7 +148,7 @@ def export_demo_shots(out_dir: Path, scale: float = 1.5) -> List[Path]:
     hero.alpha_composite(eda_res.image, (x_eda, y_eda))
 
     x_gen = x_eda + eda_res.image.width + gap_x
-    y_gen = pad_y + (eda_res.image.height - gen_res.image.height) // 2
+    y_gen = pad_y
     hero.alpha_composite(gen_res.image, (x_gen, y_gen))
 
     p_hero = out_dir / "demo_hero.png"
@@ -161,7 +160,7 @@ def export_demo_shots(out_dir: Path, scale: float = 1.5) -> List[Path]:
 def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="simorb",
-        description="SimOrb — Frost Porcelain Windows floating orb for read-only SSH Linux telemetry.",
+        description="SimOrb — read-only Linux simulation and CPU monitoring.",
     )
     parser.add_argument(
         "--demo",
@@ -192,6 +191,13 @@ def build_arg_parser() -> argparse.ArgumentParser:
         metavar="DIR",
         help="Headlessly export high-DPI sanitized Demo screenshots into DIR and exit.",
     )
+    if LINUX_DESKTOP:
+        source = parser.add_mutually_exclusive_group()
+        source.add_argument("--local", action="store_true", help="Monitor this Linux host (default)")
+        source.add_argument("--ssh", action="store_true", help="Connect to the saved active SSH profile")
+        parser.add_argument("--check", action="store_true", help="Check X11 and two samples, then exit")
+        parser.add_argument("--expect-analog", action="store_true", help=argparse.SUPPRESS)
+        parser.add_argument("--_local-probe", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--licenses", action="store_true", help="View bundled notices on Windows")
     parser.add_argument(
         "--version",
@@ -204,6 +210,10 @@ def build_arg_parser() -> argparse.ArgumentParser:
 def cli_main(argv: Optional[List[str]] = None) -> int:
     parser = build_arg_parser()
     args = parser.parse_args(argv)
+
+    if LINUX_DESKTOP and args._local_probe:
+        from simorb.probe import run_local_worker
+        return run_local_worker()
 
     if args.licenses:
         folder = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[2])) / "licenses"
@@ -227,6 +237,15 @@ def cli_main(argv: Optional[List[str]] = None) -> int:
         for p in files:
             print(f"Exported: {p}")
         return 0
+
+    if LINUX_DESKTOP:
+        if (args.demo and (args.ssh or args.local or args.profile is not None or args.config)
+                or args.local and (args.profile is not None or args.config)
+                or args.check and (args.demo or args.config)
+                or args.expect_analog and not args.check):
+            parser.error("Conflicting monitoring options")
+        from simorb.linux_app import run
+        return run(args)
 
     is_demo = bool(args.demo)
     mutex_name = MUTEX_NAME_DEMO if is_demo else MUTEX_NAME_LIVE

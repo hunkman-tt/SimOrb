@@ -1,5 +1,6 @@
 """Offline release checks. All findings are redacted, including suspicious filenames."""
 import argparse
+import ast
 import ipaddress
 import json
 import os
@@ -15,8 +16,8 @@ EXCLUDED = {".git", ".venv", "venv", "__pycache__", ".pytest_cache", ".mypy_cach
             "build", "dist", ".ruff_cache"}
 BANNED = re.compile(
     r"(?i)(?:^|/)(?:\.env(?:\..*)?|settings(?:\.local)?\.json(?:\.tmp)?|\.wake_port|"
-    r"id_(?:rsa|ecdsa|ed25519|dsa)(?:[._-].*)?|authorized_keys|known_hosts|"
-    r".*\.(?:ttf|otf|ttc|woff2?|pem|key|p12|pfx|jks|ppk|lnk|log|pyc|kdbx|json\.tmp))$"
+    r"\.ssh/.*|id_(?:rsa|ecdsa|ed25519|dsa)(?:[._-].*)?|authorized_keys2?|known_hosts(?:\.old)?|"
+    r".*\.(?:ttf|otf|ttc|woff2?|pem|key|p8|pkcs8|der|p12|pfx|jks|ppk|ovpn|lnk|log|pyc|kdbx?|json\.tmp))$"
 )
 DOC_NETS = tuple(ipaddress.ip_network(prefix + ".0/24") for prefix in
                  ("192.0.2", "198.51.100", "203.0.113"))
@@ -26,8 +27,8 @@ EMAIL = re.compile(r"[\w.+-]+@[\w.-]+\.[a-z]{2,}", re.I)
 RULES = {
     "local-path": re.compile(r"(?i)(?<![\w])(?:[a-z]:[\\/](?!/)[\w. ()-]|/(?:home|users)/[^/\s]+/|"
                              r"\\\\[a-z0-9.-]{2,}\\[\w$]+|\.venv[\\/](?:scripts|bin|lib)[\\/]|uv[\\/]python[\\/])"),
-    "private-key": re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|PuTTY-User-Key-File-\d:"),
-    "token": re.compile(r"(?:gh[pousr]_|github_pat_|xox[baprs]-|sk-)[\w-]{16,}|(?:AKIA|ASIA)[A-Z0-9]{16}|"
+    "private-key": re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|PuTTY-User-Key-File-\d:"),
+    "token": re.compile(r"(?:gh[pousr]_|github_pat_|xox[baprs]-|glpat-|pypi-|sk-)[\w-]{16,}|(?:AKIA|ASIA)[A-Z0-9]{16}|"
                         r"eyJ[\w-]{10,}\.[\w-]{8,}\.[\w-]{8,}|://[^/\s:@]+:[^/\s@]+@"),
     "secret-value": re.compile(r'''(?ix)(?<!\w)["']?(?:password|passphrase|secret|token|api[_-]?key|access[_-]?key)["']?'''
                                r'''\s*[:=]\s*["'][^"'\r\n]+["']'''),
@@ -39,7 +40,9 @@ RULES = {
 PUBLIC_DOMAINS = {"github.com", "api.github.com", "img.shields.io", "developer.huawei.com",
                   "pypi.org", "files.pythonhosted.org", "www.paramiko.org", "python-pillow.org",
                   "pyinstaller.org", "docs.python.org", "opensource.org", "www.gnu.org",
-                  "docs.github.com", "raw.githubusercontent.com", "example.com"}
+                  "docs.github.com", "raw.githubusercontent.com", "example.com",
+                  "quay.io", "archive.kernel.org", "mirror.math.princeton.edu", "linuxsoft.cern.ch",
+                  "downloads.sourceforge.net", "download.savannah.gnu.org"}
 NOREPLY = re.compile(r"[\w.+-]+@users\.noreply\.github\.com|noreply@github\.com", re.I)
 
 
@@ -90,10 +93,26 @@ def png_ok(data):
     return False
 
 
+def mask_numeric_slices(line):
+    """Mask only real Python slice syntax, never literals, comments or URLs."""
+    line = line.strip()
+    try:
+        tree = ast.parse(line)
+    except (ValueError, SyntaxError):
+        return line
+    raw = bytearray(line.encode("utf-8"))
+    for part in ast.walk(tree):
+        if isinstance(part, ast.Slice):
+            start, end = part.col_offset, part.end_col_offset
+            if re.fullmatch(rb"[0-9]*::[0-9]+", raw[start:end]):
+                raw[start:end] = b" " * (end - start)
+    return raw.decode("utf-8")
+
+
 def inspect_file(name, data, scope, words=()):
     findings = []
     label = f"{scope}:{name}"
-    if not name.isprintable() or BANNED.search(name) or list(reasons(name)) or any(w in name.casefold() for w in words):
+    if not name.isprintable() or BANNED.search(name.replace("\\", "/")) or list(reasons(name)) or any(w in name.casefold() for w in words):
         return [f"{scope}:[redacted filename] forbidden file or identifier"]
     if name.lower().endswith(".png"):
         return [] if png_ok(data) else [label + " PNG metadata/structure"]
@@ -105,18 +124,29 @@ def inspect_file(name, data, scope, words=()):
         return [label + " unreviewed binary/encoding"]
     for number, line in enumerate(text.splitlines(), 1):
         hits = set(reasons(line))
+        if "ipv6" in hits and name.lower().endswith(".py"):
+            if "ipv6" not in reasons(mask_numeric_slices(line)):
+                hits.remove("ipv6")
         if any(w in line.casefold() for w in words):
             hits.add("private dictionary")
         for code in sorted(hits):
             findings.append(f"{label}:{number} {code} [REDACTED]")
     if name.lower().endswith(".json"):
+        def unique(pairs):
+            obj = dict(pairs)
+            if len(obj) != len(pairs):
+                raise ValueError("Duplicate field")
+            return obj
+
         def secrets(obj):
             if isinstance(obj, dict):
-                return any((key.lower() in {"token", "secret", "password", "passphrase", "api_key"} and value)
-                           or secrets(value) for key, value in obj.items())
+                return any((key.casefold().replace("-", "_") in {
+                    "token", "secret", "password", "passphrase", "api_key", "access_token",
+                    "refresh_token", "private_key", "client_secret", "access_key", "apikey",
+                } and value) or secrets(value) for key, value in obj.items())
             return isinstance(obj, list) and any(map(secrets, obj))
         try:
-            if secrets(json.loads(text)):
+            if secrets(json.loads(text, object_pairs_hook=unique)):
                 findings.append(label + " credential in JSON")
         except ValueError:
             findings.append(label + " malformed JSON")
@@ -158,27 +188,45 @@ def git_objects(root, words):
         yield from records(git(root, "ls-tree", "-rz", oid), scope)
 
 
-def run_audit(root=ROOT, workspace_only=False, words=()):
-    root = Path(root).resolve()
-    findings = []
+def workspace_files(root):
     def fail(error):
         raise error
     for dirname, dirs, files in os.walk(root, onerror=fail):
         dirs[:] = [d for d in dirs if d not in EXCLUDED and not d.endswith(".egg-info")]
         for d in dirs:
             if (Path(dirname) / d).is_symlink():
-                findings.append("workspace: directory link")
+                raise ValueError("Directory link")
         for filename in files:
-            path = Path(dirname) / filename
-            name = path.relative_to(root).as_posix()
-            if path.is_symlink():
-                findings.append("workspace: symbolic link")
-                continue
-            if PurePosixPath(name).parent == PurePosixPath("fonts") and name.lower().endswith(".ttf"):
-                if (root / ".git").exists():
-                    git(root, "check-ignore", "--", name)
-                continue
-            findings.extend(inspect_file(name, path.read_bytes(), "workspace", words))
+            yield Path(dirname) / filename
+
+
+def candidate_files(root):
+    # Include unstaged edits and new files, even inside normally excluded build
+    # directories if tracked. Do not follow a replaced parent or a gitlink.
+    data = git(root, "ls-files", "--cached", "--others", "--exclude-standard", "-z")
+    for raw in data.split(b"\0"):
+        if raw:
+            path = root / raw.decode("utf-8")
+            if not path.is_relative_to(root) or path.resolve(strict=True) != path or not path.is_file():
+                raise ValueError("Missing file, link or nested repository")
+            yield path
+
+
+def run_audit(root=ROOT, workspace_only=False, words=(), *, candidate=False):
+    root = Path(root).resolve()
+    if candidate and workspace_only:
+        raise ValueError("Candidate scan must include Git history")
+    findings = []
+    for path in (candidate_files(root) if candidate else workspace_files(root)):
+        name = path.relative_to(root).as_posix()
+        if path.is_symlink():
+            findings.append("workspace: symbolic link")
+            continue
+        if not candidate and PurePosixPath(name).parent == PurePosixPath("fonts") and name.lower().endswith(".ttf"):
+            if (root / ".git").exists():
+                git(root, "check-ignore", "--", name)
+            continue
+        findings.extend(inspect_file(name, path.read_bytes(), "candidate" if candidate else "workspace", words))
     rules = (root / ".gitignore").read_text("utf-8").splitlines()
     for rule in ("fonts/*.ttf", "settings.json", ".wake_port", "*.log", "*.json.tmp", ".env", "*.pem"):
         if rule not in rules:
@@ -194,7 +242,10 @@ def run_audit(root=ROOT, workspace_only=False, words=()):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--workspace-only", action="store_true", help="Development check only, excludes history/index")
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument("--candidate", action="store_true",
+                       help="Git-visible working files plus index and history, excluding ignored local scratch")
+    scope.add_argument("--workspace-only", action="store_true", help="Development check only, excludes history/index")
     parser.add_argument("--private-terms", type=Path, help="External UTF-8 dictionary, one term per line")
     args = parser.parse_args()
     try:
@@ -203,13 +254,15 @@ def main():
             if args.private_terms.resolve().is_relative_to(ROOT):
                 raise ValueError()
             words = [s.strip().casefold() for s in args.private_terms.read_text("utf-8-sig").splitlines() if s.strip()]
-        findings = run_audit(ROOT, args.workspace_only, words)
+        findings = run_audit(ROOT, args.workspace_only, words, candidate=args.candidate)
     except Exception as exc:
         print(f"[FAIL] Incomplete scan ({type(exc).__name__}), details suppressed", file=sys.stderr)
         return 2
     for issue in findings:
         print(issue, file=sys.stderr)
-    print(f"[{'FAIL' if findings else 'PASS'}] {'workspace only' if args.workspace_only else 'workspace + index + history'}: {len(findings)} findings")
+    label = "candidate" if args.candidate else "workspace"
+    label += " only" if args.workspace_only else " + index + history"
+    print(f"[{'FAIL' if findings else 'PASS'}] {label}: {len(findings)} findings")
     return int(bool(findings))
 
 

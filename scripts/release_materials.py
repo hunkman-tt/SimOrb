@@ -75,9 +75,14 @@ def prepare():
     if not source["url"].startswith("https://files.pythonhosted.org/") or "--hash=sha256:" + digest not in LOCK:
         raise ValueError("Source digest not locked")
     (OUT / "paramiko-source.tar.gz").write_bytes(fetch(source["url"], digest))
-    paths = [ROOT / name for name in DOCS | {"requirements.lock", "requirements.txt", "pyproject.toml", ".gitignore"}]
+    paths = [ROOT / name for name in DOCS | {"requirements.lock", "requirements.txt", "pyproject.toml", ".gitignore", ".gitattributes"}]
     for folder, pattern in (("src/simorb", "*.py"), ("scripts", "*.py"), ("scripts", "*.ps1"),
-                            ("tests", "*.py"), ("docs/images", "*.png"), (".github/workflows", "*.yml")):
+                            ("tests", "*.py"), ("scripts/linux", "README.md"),
+                            ("scripts/linux", "*.py"), ("scripts/linux", "fonts.conf"),
+                            ("scripts/linux", "*.sh"), ("scripts/linux", "Dockerfile"),
+                            ("scripts/linux", "el7.sha256"),
+                            ("scripts/linux_m0", "*.py"), ("scripts/linux_m0", "*.md"),
+                            ("docs/images", "*.png"), ("docs", "RELEASE.md"), (".github/workflows", "*.yml")):
         paths.extend((ROOT / folder).glob(pattern))
     with zipfile.ZipFile(OUT / "SimOrb-source.zip", "w", zipfile.ZIP_DEFLATED) as archive:
         for path in sorted(paths):
@@ -113,6 +118,9 @@ def verify(path):
                 raise ValueError("Executable mismatch")
             reader = CArchiveReader(str(exe))
             toc = {key.replace("\\", "/"): key for key in reader.toc}
+            parser = "simorb/spectre_parser.py"
+            if parser not in toc or reader.extract(toc[parser]) != (ROOT / "src" / parser).read_bytes():
+                raise ValueError("Embedded Spectre parser mismatch")
             for key in toc:
                 if re.search(r"(?i)\.(ttf|otf|ttc|woff2?|pem|ppk|key|log)$|(?:^|/)(settings\.json|\.wake_port)$", key):
                     raise ValueError("Unexpected artifact entry")

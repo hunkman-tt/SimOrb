@@ -1,8 +1,8 @@
-"""SimOrb — Frost Porcelain Windows floating orb for read-only SSH Linux monitoring."""
+"""SimOrb — Frost Porcelain floating orb for read-only Linux monitoring."""
 
 from __future__ import annotations
 
 __all__ = ["APP_NAME", "__version__"]
 
 APP_NAME = "SimOrb"
-__version__ = "1.0.0"
+__version__ = "1.1.0"

@@ -68,6 +68,7 @@ try {
         "--icon", $IconPath,
         "--paths", (Join-Path $RepoRoot "src"),
         "--collect-submodules", "simorb",
+        "--add-data", "$(Join-Path $RepoRoot 'src/simorb/spectre_parser.py');simorb",
         "--hidden-import", "paramiko",
         "--hidden-import", "PIL._tkinter_finder"
     )
