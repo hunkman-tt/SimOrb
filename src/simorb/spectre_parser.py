@@ -1,0 +1,354 @@
+"""Pure-Python Cadence Spectre / Maestro log parser, hybrid ETA estimator, and safe process labeler.
+
+This module provides unit-testable reference implementations matching the read-only
+remote probe embedded in ``simorb.collector``.
+"""
+
+from __future__ import annotations
+
+import collections
+import re
+from dataclasses import dataclass
+from typing import Deque, Dict, List, Optional, Tuple
+
+SI_SCALE: Dict[str, float] = {
+    "": 1.0,
+    "m": 1e-3,
+    "u": 1e-6,
+    "n": 1e-9,
+    "p": 1e-12,
+    "f": 1e-15,
+    "a": 1e-18,
+    "k": 1e3,
+    "K": 1e3,
+    "M": 1e6,
+    "G": 1e9,
+}
+
+# Match Spectre 23.1+ transient progress lines, e.g.:
+#   tran: time = 214.9 ns    (569 u%), step = 1.224 ns    (3.24 u%)
+#   tran: time = 10.26 ms    (27.1 %), step = 11.76 ps    (31.1 n%)
+RE_TRAN = re.compile(
+    r"tran:\s*time\s*=\s*([0-9.eE+-]+)\s*([a-zA-Z]*s)\s*"
+    r"\(\s*([0-9.eE+-]+)\s*([a-zA-Z]?)\s*%\s*\)"
+    r"(?:,\s*step\s*=\s*([0-9.eE+-]+)\s*([a-zA-Z]*s)\s*"
+    r"\(\s*([0-9.eE+-]+)\s*([a-zA-Z]?)\s*%\s*\))?"
+)
+RE_PSS_ITER = re.compile(r"pss:\s*.*?(?:iteration|iter)\s*[=:#]?\s*(\d+)", re.I)
+RE_HB_ITER = re.compile(r"\bhb:\s*.*?(?:iteration|iter)\s*[=:#]?\s*(\d+)", re.I)
+RE_ANALYSIS_HDR = re.compile(
+    r"^\s*(Transient Analysis|DC Analysis|AC Analysis|Periodic Steady-State|Harmonic Balance|"
+    r"S-Parameter Analysis|Noise Analysis|Stability Analysis|Monte Carlo)\b",
+    re.I,
+)
+RE_READING = re.compile(r"Reading file:\s*(.+)")
+RE_COMPLETES = re.compile(r"spectre completes with|Total time required", re.I)
+
+GENERIC_DIRS = {
+    "psf", "netlist", "raw", "log", "logs", "sim", "out", "run", "runs",
+    "simulation", "spectre", "work", "tmp", "data", "results", "maestro",
+}
+
+
+
+def parse_si_val(num_str: str, prefix: str) -> float:
+    """Convert a numeric string with an optional SI prefix (e.g. 'u', 'm', 'n') into float."""
+    try:
+        return float(num_str) * SI_SCALE.get(prefix, 1.0)
+    except Exception:
+        return 0.0
+
+
+def fmt_si_time(sec: Optional[float]) -> str:
+    """Format seconds into compact SI notation (s, ms, us, ns, ps, fs)."""
+    if sec is None or sec <= 0.0:
+        return ""
+    units = [
+        (1.0, "s"),
+        (1e-3, "ms"),
+        (1e-6, "us"),
+        (1e-9, "ns"),
+        (1e-12, "ps"),
+        (1e-15, "fs"),
+    ]
+    for scale, u in units:
+        if sec >= scale * 0.995:
+            val = sec / scale
+            if val >= 100.0:
+                return f"{val:.0f} {u}"
+            if val >= 10.0:
+                return f"{val:.1f} {u}"
+            return f"{val:.2f} {u}"
+    return f"{sec:.2g} s"
+
+
+def fmt_sim_pair(t_now: Optional[float], t_stop: Optional[float]) -> str:
+    """Format current/stop simulation time pair using a unified SI unit (e.g. '6.82 / 10.0 ms')."""
+    if t_now is None or t_now < 0:
+        return ""
+    if t_stop is None or t_stop <= 0:
+        return fmt_si_time(t_now)
+    units = [
+        (1.0, "s"),
+        (1e-3, "ms"),
+        (1e-6, "us"),
+        (1e-9, "ns"),
+        (1e-12, "ps"),
+        (1e-15, "fs"),
+    ]
+    chosen_s, chosen_u = 1.0, "s"
+    for scale, u in units:
+        if t_stop >= scale * 0.995:
+            chosen_s, chosen_u = scale, u
+            break
+
+    def _f(v: float) -> str:
+        if v >= 100.0:
+            return f"{v:.0f}"
+        if v >= 10.0:
+            return f"{v:.1f}"
+        return f"{v:.2f}"
+
+    return f"{_f(t_now / chosen_s)} / {_f(t_stop / chosen_s)} {chosen_u}"
+
+
+def extract_job_name(log_path: str, cwd_path: str, comm: str) -> str:
+    """Extract readable Maestro ``TB#point`` or batch case directory name from log/cwd path."""
+    target = log_path or cwd_path or ""
+    if target:
+        parts = [p for p in target.replace("\\", "/").split("/") if p]
+        # Maestro pattern: .../results/maestro/<History>/<Point>/<TestName>/psf/spectre.out
+        for i, p in enumerate(parts):
+            if p == "results" and i + 4 < len(parts) and parts[i + 1] == "maestro":
+                pt = parts[i + 3]
+                test_seg = parts[i + 4]
+                if ":" in test_seg:
+                    segs = [s for s in test_seg.split(":") if s]
+                    tb = segs[1] if len(segs) >= 2 else segs[0]
+                else:
+                    tb = test_seg
+                if pt.isdigit():
+                    return f"{tb}#{pt}"
+                return tb
+        dir_parts = parts[:-1] if log_path else parts
+        for seg in reversed(dir_parts):
+            low = seg.lower()
+            if low in GENERIC_DIRS:
+                continue
+            if seg.startswith("Interactive.") or seg.startswith("ExplorerRun."):
+                continue
+            return seg
+    return comm
+
+
+def parse_spectre_tail_text(chunk: str, log_mtime: float = 0.0) -> Dict[str, object]:
+    """Parse the trailing chunk (<=10 KB) of a ``spectre.out`` log."""
+    lines = chunk.splitlines()
+    tran_match = None
+    tran_idx = -1
+    for idx in range(len(lines) - 1, -1, -1):
+        m = RE_TRAN.search(lines[idx])
+        if m:
+            tran_match = m
+            tran_idx = idx
+            break
+
+    for idx in range(len(lines) - 1, max(-1, tran_idx), -1):
+        if RE_COMPLETES.search(lines[idx]):
+            return {
+                "stage": "done",
+                "stage_detail": "收尾写出中",
+                "pct": 100.0,
+                "sim_time_s": None,
+                "t_stop_s": None,
+                "step_s": None,
+                "step_pct": None,
+                "log_mtime": log_mtime,
+            }
+
+    if tran_match is not None:
+        t_num, t_unit, p_num, p_pref, s_num, s_unit, sp_num, sp_pref = tran_match.groups()
+        t_pref = t_unit[:-1] if len(t_unit) > 1 else ""
+        sim_time_s = parse_si_val(t_num, t_pref)
+        pct = max(0.0, min(100.0, parse_si_val(p_num, p_pref)))
+        t_stop_s = (sim_time_s / (pct / 100.0)) if (pct > 1e-9 and sim_time_s > 0.0) else None
+
+        step_s = None
+        step_pct = None
+        if s_num is not None and s_unit is not None:
+            st_pref = s_unit[:-1] if len(s_unit) > 1 else ""
+            step_s = parse_si_val(s_num, st_pref)
+        if sp_num is not None:
+            step_pct = parse_si_val(sp_num, sp_pref or "")
+
+        return {
+            "stage": "tran" if pct >= 0.5 else "tran_init",
+            "stage_detail": "瞬态仿真",
+            "pct": pct,
+            "sim_time_s": sim_time_s,
+            "t_stop_s": t_stop_s,
+            "step_s": step_s,
+            "step_pct": step_pct,
+            "log_mtime": log_mtime,
+        }
+
+    for idx in range(len(lines) - 1, -1, -1):
+        ln = lines[idx]
+        mp = RE_PSS_ITER.search(ln)
+        if mp:
+            return {
+                "stage": "pss",
+                "stage_detail": f"PSS 迭代 #{mp.group(1)}",
+                "pct": None, "sim_time_s": None, "t_stop_s": None,
+                "step_s": None, "step_pct": None, "log_mtime": log_mtime,
+            }
+        mh = RE_HB_ITER.search(ln)
+        if mh:
+            return {
+                "stage": "pss",
+                "stage_detail": f"HB 迭代 #{mh.group(1)}",
+                "pct": None, "sim_time_s": None, "t_stop_s": None,
+                "step_s": None, "step_pct": None, "log_mtime": log_mtime,
+            }
+        ma = RE_ANALYSIS_HDR.search(ln)
+        if ma:
+            tag = ma.group(1).lower()
+            if "transient" in tag:
+                return {
+                    "stage": "tran_init", "stage_detail": "瞬态初始化",
+                    "pct": 0.0, "sim_time_s": 0.0, "t_stop_s": None,
+                    "step_s": None, "step_pct": None, "log_mtime": log_mtime,
+                }
+            if "periodic" in tag:
+                return {
+                    "stage": "pss", "stage_detail": "PSS 求解中",
+                    "pct": None, "sim_time_s": None, "t_stop_s": None,
+                    "step_s": None, "step_pct": None, "log_mtime": log_mtime,
+                }
+            if "harmonic" in tag:
+                return {
+                    "stage": "pss", "stage_detail": "HB 求解中",
+                    "pct": None, "sim_time_s": None, "t_stop_s": None,
+                    "step_s": None, "step_pct": None, "log_mtime": log_mtime,
+                }
+            if "dc" in tag:
+                return {
+                    "stage": "dc", "stage_detail": "DC 工作点",
+                    "pct": None, "sim_time_s": None, "t_stop_s": None,
+                    "step_s": None, "step_pct": None, "log_mtime": log_mtime,
+                }
+            if "ac" in tag:
+                return {
+                    "stage": "ac", "stage_detail": "AC 扫描中",
+                    "pct": None, "sim_time_s": None, "t_stop_s": None,
+                    "step_s": None, "step_pct": None, "log_mtime": log_mtime,
+                }
+            return {
+                "stage": "other", "stage_detail": ma.group(1)[:14],
+                "pct": None, "sim_time_s": None, "t_stop_s": None,
+                "step_s": None, "step_pct": None, "log_mtime": log_mtime,
+            }
+        if RE_READING.search(ln):
+            return {
+                "stage": "init", "stage_detail": "加载网表/模型",
+                "pct": None, "sim_time_s": None, "t_stop_s": None,
+                "step_s": None, "step_pct": None, "log_mtime": log_mtime,
+            }
+
+    return {
+        "stage": "init", "stage_detail": "初始化中",
+        "pct": None, "sim_time_s": None, "t_stop_s": None,
+        "step_s": None, "step_pct": None, "log_mtime": log_mtime,
+    }
+
+
+def extract_process_label(comm: str, cmdline_args: List[str]) -> str:
+    """Compatibility API. Never infer display names from command arguments."""
+    return comm
+
+
+@dataclass
+class ETAUpdate:
+    stage: str
+    eta_s: Optional[float]
+    slow_step: bool
+
+
+class HybridETAEstimator:
+    """Hybrid overall + 90s sliding-window rate estimator with EMA smoothing and stall detection."""
+
+    def __init__(self) -> None:
+        self.samples: Deque[Tuple[float, float]] = collections.deque(maxlen=60)
+        self.last_pct: Optional[float] = None
+        self.last_move_t: Optional[float] = None
+        self.ema_rate: Optional[float] = None
+        self.tran_first_t: Optional[float] = None
+        self.tran_first_pct: Optional[float] = None
+
+    def update(
+        self,
+        pct: float,
+        elapsed_s: float,
+        pcores: float,
+        now_mono: float,
+    ) -> ETAUpdate:
+        if self.tran_first_t is None:
+            self.tran_first_t = now_mono
+            self.tran_first_pct = pct
+            self.last_pct = pct
+            self.last_move_t = now_mono
+
+        # Reset estimator if a second transient analysis begins in the same process
+        if self.last_pct is not None and pct + 2.0 < self.last_pct:
+            self.samples.clear()
+            self.ema_rate = None
+            self.tran_first_t = now_mono
+            self.tran_first_pct = pct
+            self.last_move_t = now_mono
+
+        if self.last_pct is None or pct > self.last_pct + 1e-6:
+            self.last_pct = pct
+            self.last_move_t = now_mono
+
+        self.samples.append((now_mono, pct))
+        while len(self.samples) > 2 and (now_mono - self.samples[0][0]) > 90.0:
+            self.samples.popleft()
+
+        if self.tran_first_pct is not None and self.tran_first_pct < 0.5:
+            tran_elapsed = max(1.0, now_mono - self.tran_first_t)
+        else:
+            setup_est = min(4.0, elapsed_s * 0.15)
+            tran_elapsed = max(1.0, elapsed_s - setup_est)
+
+        eta_s: Optional[float] = None
+        stage = "tran_init"
+
+        if pct >= 0.5 and elapsed_s >= 6.0:
+            r_overall = pct / tran_elapsed
+            r_blend = r_overall
+
+            if len(self.samples) >= 3:
+                t0_w, p0_w = self.samples[0]
+                dt_w = now_mono - t0_w
+                dp_w = pct - p0_w
+                if dt_w >= 12.0 and dp_w > 0.02:
+                    r_recent = dp_w / dt_w
+                    r_blend = 0.45 * r_overall + 0.55 * r_recent
+                elif dt_w >= 12.0 and dp_w <= 0.005:
+                    stall_sec = now_mono - (self.last_move_t or now_mono)
+                    decay = tran_elapsed / (tran_elapsed + stall_sec)
+                    r_blend = r_overall * max(0.25, decay)
+
+            if self.ema_rate is None:
+                self.ema_rate = r_blend
+            else:
+                self.ema_rate = 0.32 * r_blend + 0.68 * self.ema_rate
+
+            eff_rate = max(1e-6, self.ema_rate)
+            raw_eta = max(0.0, (100.0 - pct) / eff_rate)
+            eta_s = min(raw_eta, 7.0 * 86400.0)
+            stage = "tran"
+
+        stall_dur = now_mono - (self.last_move_t or now_mono)
+        slow_step = bool(pct > 0.5 and pcores >= 0.5 and stall_dur >= 25.0)
+        return ETAUpdate(stage=stage, eta_s=eta_s, slow_step=slow_step)

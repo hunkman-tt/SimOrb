@@ -1,0 +1,48 @@
+# Python & Packaging
+__pycache__/
+.pytest_cache/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+*.log
+
+# Runtime state & personal configs (NEVER commit!)
+settings.json
+settings.local.json
+.wake_port
+last_error.log
+.env
+.env.*
+*.key
+*.pem
+*_ed25519*
+id_rsa*
+
+# Proprietary / large font binaries (HarmonyOS Sans SC must NOT be redistributed standalone in repo)
+fonts/*.ttf
+fonts/*.otf
+fonts/*.ttc
+fonts/*.woff2
+!fonts/README.md
+
+# Local scratch & OS artifacts
+.DS_Store
+Thumbs.db
+*.lnk
+scratch/
+tmp/
+*.json.tmp
+*.ppk
+*.pfx
+*.p12
+*.jks
+*.kdbx
+id_ecdsa*
+id_dsa*
+known_hosts
+authorized_keys
+*.spec

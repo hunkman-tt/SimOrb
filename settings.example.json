@@ -1,0 +1,39 @@
+{
+  "active_profile": "EDA Cluster 01",
+  "profiles": [
+    {
+      "name": "EDA Cluster 01",
+      "host": "192.0.2.10",
+      "port": 22,
+      "username": "engineer",
+      "auth_method": "auto",
+      "key_filename": "~/.ssh/id_ed25519",
+      "ssh_config_host": "",
+      "ssh_config_path": "",
+      "known_hosts_path": "",
+      "strict_host_key": true,
+      "enable_eda_plugin": true
+    },
+    {
+      "name": "HPC Node 02",
+      "host": "sim-node.example.com",
+      "port": 22,
+      "username": "researcher",
+      "auth_method": "agent",
+      "key_filename": "",
+      "ssh_config_host": "hpc-node-02",
+      "ssh_config_path": "",
+      "known_hosts_path": "",
+      "strict_host_key": true,
+      "enable_eda_plugin": false
+    }
+  ],
+  "refresh_interval": 2.0,
+  "opacity": 0.96,
+  "topmost": true,
+  "hover_expand": false,
+  "snap_distance": 18,
+  "history_points": 60,
+  "pos_x": null,
+  "pos_y": null
+}
