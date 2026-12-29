@@ -41,9 +41,9 @@ jobs:
       - name: Linux regression with X11
         if: runner.os == 'Linux'
         run: |
-          if ! command -v xvfb-run || ! command -v xauth; then
+          if ! command -v xvfb-run || ! command -v xauth || ! python -c 'import ctypes; ctypes.CDLL("libxcb-shape.so.0")'; then
             sudo apt-get update
-            sudo apt-get install -y --no-install-recommends xvfb xauth
+            sudo apt-get install -y --no-install-recommends xvfb xauth libxcb-shape0
           fi
           SIMORB_TEST_X11=1 xvfb-run -a python -m pytest -q -rs
       - name: Build Windows ZIP and smoke-test the executable

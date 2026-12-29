@@ -95,7 +95,7 @@ awk -v name="$pkg" '$2 == name' SHA256SUMS.txt | sha256sum -c - &&
 
 ## 范围与许可
 
-在专用测试桌面中设置 `SIMORB_TEST_X11=1` 并运行 `python -m pytest -q`，可以额外验证真实的窗口形状和重绘。测试桌面需要 Shape 1.1，测试期间会短暂出现窗口。
+在专用测试桌面中设置 `SIMORB_TEST_X11=1` 并运行 `python -m pytest -q`，可以额外验证真实的窗口形状和重绘。测试桌面需要 X 服务器支持 Shape 1.1，并提供客户端库 `libxcb-shape.so.0`（Ubuntu 包名为 `libxcb-shape0`）。测试期间会短暂出现窗口。
 
 目前面向 X11 和 VNC。原生 Wayland、只支持 StatusNotifier 的托盘以及调度器集成仍未覆盖。商业软件、共享盘长任务、企业安全策略与估时精度需在获准环境复核。
 
