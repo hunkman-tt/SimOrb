@@ -335,8 +335,11 @@ def update_sim_job(pid, comm, starttime, pcores, nlwp, rss_mb, elapsed_s, now_mo
         st['estimator'] = HybridETAEstimator()
         eta_s = 0.0
     elif pct is not None and stage in ('tran', 'tran_init'):
+        # Keep the fallback rate and stall history warm even when Spectre supplies an ETA.
         result = st['estimator'].update(pct, elapsed_s, pcores, now_mono)
         stage, eta_s, slow_step = result.stage, result.eta_s, result.slow_step
+        if parsed.get('eta_s') is not None:
+            stage, eta_s = 'tran', parsed['eta_s']
     else:
         st['estimator'] = HybridETAEstimator()
 

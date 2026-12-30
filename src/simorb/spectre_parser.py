@@ -31,6 +31,18 @@ RE_TRAN = re.compile(
     r"(?:,\s*step\s*=\s*([0-9.eE+-]+)\s*([a-zA-Z]*s)\s*"
     r"\(\s*([0-9.eE+-]+)\s*([a-zA-Z]?)\s*%\s*\))?"
 )
+# Other Spectre runs print the actual stop time and a wall-clock estimate:
+#   1.2 ms / 10 ms (12%)  # of steps: 150  time spent: 00:00:20  time left: 00:02:26
+_NUMBER = r"(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?"
+RE_TRAN_TABLE = re.compile(
+    rf"^\s*({_NUMBER})\s*([afpnumkKMG]?)s\s*/\s*"
+    rf"({_NUMBER})\s*([afpnumkKMG]?)s\s*"
+    rf"\(\s*({_NUMBER})\s*([afpnum]?)\s*%\s*\)"
+)
+RE_TIME_LEFT = re.compile(
+    r"\btime\s+left\s*:\s*(\d{1,6}):([0-5]\d):([0-5]\d)(?=\s|$|[,;|])", re.I
+)
+RE_TIME_CONTINUATION = re.compile(r"^\s*time\s+(?:spent|left)\s*:", re.I)
 RE_PSS_ITER = re.compile(r"pss:\s*.*?(?:iteration|iter)\s*[=:#]?\s*(\d+)", re.I)
 RE_HB_ITER = re.compile(r"\bhb:\s*.*?(?:iteration|iter)\s*[=:#]?\s*(\d+)", re.I)
 RE_ANALYSIS_HDR = re.compile(
@@ -138,13 +150,26 @@ def extract_job_name(log_path: str, cwd_path: str, comm: str) -> str:
     return comm
 
 
+def _time_left_s(lines: List[str], idx: int) -> Optional[int]:
+    # Bind the clock to this progress row, including a wrapped timing field.
+    for pos in range(idx, min(idx + 3, len(lines))):
+        if pos > idx and not RE_TIME_CONTINUATION.match(lines[pos]):
+            break
+        clock = RE_TIME_LEFT.search(lines[pos])
+        if clock:
+            hours, minutes, seconds = map(int, clock.groups())
+            return hours * 3600 + minutes * 60 + seconds
+    return None
+
+
 def parse_spectre_tail_text(chunk: str, log_mtime: float = 0.0) -> Dict[str, object]:
     """Parse the trailing chunk (<=10 KB) of a ``spectre.out`` log."""
     lines = chunk.splitlines()
     tran_match = None
     # A new analysis supersedes the previous transient even within one tail.
-    for line in reversed(lines):
-        tran_match = RE_TRAN.search(line)
+    for idx in range(len(lines) - 1, -1, -1):
+        line = lines[idx]
+        tran_match = RE_TRAN_TABLE.match(line) or RE_TRAN.search(line)
         if tran_match:
             break
         if RE_ANALYSIS_HDR.search(line) or RE_PSS_ITER.search(line) or RE_HB_ITER.search(line):
@@ -162,24 +187,30 @@ def parse_spectre_tail_text(chunk: str, log_mtime: float = 0.0) -> Dict[str, obj
             }
 
     if tran_match is not None:
-        t_num, t_unit, p_num, p_pref, s_num, s_unit, sp_num, sp_pref = tran_match.groups()
-        t_pref = t_unit[:-1] if len(t_unit) > 1 else ""
-        sim_time_s = parse_si_val(t_num, t_pref)
-        pct = max(0.0, min(100.0, parse_si_val(p_num, p_pref)))
-        t_stop_s = (sim_time_s / (pct / 100.0)) if (pct > 1e-9 and sim_time_s > 0.0) else None
-
         step_s = None
         step_pct = None
-        if s_num is not None and s_unit is not None:
-            st_pref = s_unit[:-1] if len(s_unit) > 1 else ""
-            step_s = parse_si_val(s_num, st_pref)
-        if sp_num is not None:
-            step_pct = parse_si_val(sp_num, sp_pref or "")
+        if tran_match.re is RE_TRAN_TABLE:
+            t_num, t_pref, stop_num, stop_pref, p_num, p_pref = tran_match.groups()
+            sim_time_s = parse_si_val(t_num, t_pref)
+            t_stop_s = parse_si_val(stop_num, stop_pref)
+        else:
+            t_num, t_unit, p_num, p_pref, s_num, s_unit, sp_num, sp_pref = tran_match.groups()
+            sim_time_s = parse_si_val(t_num, t_unit[:-1])
+            t_stop_s = None
+            if s_num is not None:
+                step_s = parse_si_val(s_num, s_unit[:-1])
+                step_pct = parse_si_val(sp_num, sp_pref)
+
+        pct = max(0.0, min(100.0, parse_si_val(p_num, p_pref)))
+        if t_stop_s is None and pct > 1e-9 and sim_time_s > 0.0:
+            t_stop_s = sim_time_s / (pct / 100.0)
+        eta_s = _time_left_s(lines, idx)
 
         return {
-            "stage": "tran" if pct >= 0.5 else "tran_init",
+            "stage": "tran" if eta_s is not None or pct >= 0.5 else "tran_init",
             "stage_detail": "瞬态仿真",
             "pct": pct,
+            "eta_s": eta_s,
             "sim_time_s": sim_time_s,
             "t_stop_s": t_stop_s,
             "step_s": step_s,

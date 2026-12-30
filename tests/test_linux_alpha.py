@@ -180,11 +180,15 @@ def test_bound_frame_size_by_bytes_and_handle_bad_numbers():
 
 
 @linux_user
-def test_local_eda_sampling_deadline_and_child_reap(tmp_path, monkeypatch):
+@pytest.mark.parametrize("row, stage, pct, eta", [
+    ("tran: time = 214.9 ns (569 u%), step = 1.224 ns (3.24 u%)", "tran_init", 569e-6, None),
+    ("2 ms / 8 ms (25%) time spent: 00:01:00 time left: 00:02:45", "tran", 25, 165),
+])
+def test_local_eda_sampling_deadline_and_child_reap(tmp_path, monkeypatch, row, stage, pct, eta):
     monkeypatch.setenv("SIMORB_EDA_PLUGIN", "0")
     monkeypatch.setenv("SIMORB_DATA_DIR", str(tmp_path / "data"))
     log = tmp_path / "spectre.out"
-    log.write_text("tran: time = 214.9 ns (569 u%), step = 1.224 ns (3.24 u%)\n")
+    log.write_text(row + "\n")
     contents = log.read_bytes()
     fixture = (
         "import sys\n"
@@ -204,8 +208,9 @@ def test_local_eda_sampling_deadline_and_child_reap(tmp_path, monkeypatch):
                     while (snap := probe.receive()) is None:
                         time.sleep(0.01)
                     job = next(job for job in snap.sim_jobs if job.pid == task.pid)
-                    assert job.stage == "tran_init"
-                    assert job.pct == pytest.approx(569e-6)
+                    assert job.stage == stage
+                    assert job.pct == pytest.approx(pct)
+                    assert job.eta_s == eta
                 probe.heartbeat = 0
                 assert probe.receive() is None
                 probe.request()

@@ -1,24 +1,28 @@
-## SimOrb 1.1.0 · Windows 与 Linux
+## SimOrb 1.1.1 · Spectre 仿真进度与剩余时间
 
-在 VNC 桌面直接查看 Spectre 仿真进度，或从 Windows 和 Linux 通过 SSH 监控计算节点。默认的 Linux 本机模式完全离线，无需安装 Python、无需 root。
+修复了部分 Spectre 任务已经运行很久，面板仍显示 0% 和“估算中”的问题。更新适用于 Windows、Linux 本机监控和 SSH 监控。
+
+- 支持 `tran: time = …` 和“当前时间 / 终止时间 (进度%)”两种瞬态日志格式。
+- 优先显示最新进度记录中的 `time left`，随 Spectre 写入新记录而更新。即使任务刚启动，只要日志给出了剩余时间，面板就能显示。
+- 如果最新记录缺少有效的剩余时间，SimOrb 根据仿真进度和运行时长估算。切换分析阶段后会清除上一阶段的估时。
+
+### 下载与升级
 
 | 平台 | 下载文件 | 启动 |
 | --- | --- | --- |
-| Linux x86-64 | `SimOrb-1.1.0-linux-x86_64.tar.gz` | 解压后在桌面终端运行 `./SimOrb/SimOrb --check`，再运行 `./SimOrb/SimOrb` |
-| Windows 10/11 x64 | `SimOrb-1.1.0-windows-x86_64.zip` | 解压后双击 `SimOrb.exe` |
+| Linux x86-64 | `SimOrb-1.1.1-linux-x86_64.tar.gz` | 解压后在 X11 或 VNC 桌面终端运行 `./SimOrb/SimOrb --check`，再运行 `./SimOrb/SimOrb` |
+| Windows 10/11 x64 | `SimOrb-1.1.1-windows-x86_64.zip` | 解压后双击 `SimOrb.exe` |
 
-下载对应的便携包和 `SHA256SUMS.txt`，核对摘要后使用。请保留解压目录中的许可证、组件清单和源码。GitHub 自动生成的 Source code 压缩包仅含源码。
+下载对应的便携包和 `SHA256SUMS.txt`，核对摘要后退出旧版 SimOrb，解压到新目录。已保存的连接配置可以继续使用，无需重启仿真。请保留解压目录中的许可证、组件清单和源码。
 
-- Linux 支持透明悬浮球、XEmbed 托盘、跨屏拖动与位置恢复。已验证 CentOS 7.9 和 TigerVNC 1.8.0。图形会话需要 X11 与 XKB。
-- 两端均支持网络断开后自动重连。主机密钥变更或认证失败时停止重试。SSH 需要内网可达的 Linux 主机、已核实的主机密钥和 Python 3。
-- 优化空闲 CPU、字体缓存和重复日志解析。可用 `--demo` 在离线环境中体验合成任务。
-
-[中文说明](https://github.com/hunkman-tt/SimOrb/blob/v1.1.0/README.md) · [Linux 使用说明](https://github.com/hunkman-tt/SimOrb/blob/v1.1.0/scripts/linux/README.md)
+[中文说明](https://github.com/hunkman-tt/SimOrb/blob/v1.1.1/README.md) · [Linux 使用说明](https://github.com/hunkman-tt/SimOrb/blob/v1.1.1/scripts/linux/README.md)
 
 ## English
 
-SimOrb now runs directly on Linux desktops and VNC sessions. Local monitoring works offline with an ordinary user account. Both desktop builds support SSH reconnection, Spectre progress and CPU and memory tracking. The interface is in Chinese.
+This patch fixes a display issue that left some running Spectre jobs at 0% with no time estimate. Both desktop builds recognize the classic `tran: time = …` format and `current / stop (progress%)` rows.
 
-Download the matching portable archive and verify it against `SHA256SUMS.txt`. Linux needs X11 with XKB. Extract the entire archive, then run `./SimOrb/SimOrb --check` or open `SimOrb.exe` on Windows. Use `--demo` to try a synthetic workload.
+SimOrb uses `time left` from the latest progress record as soon as Spectre provides it. If the value is missing or invalid, SimOrb estimates the remaining time from progress and elapsed time.
 
-[English setup and troubleshooting](https://github.com/hunkman-tt/SimOrb/blob/v1.1.0/README_EN.md)
+Verify the matching portable archive against `SHA256SUMS.txt`, exit the previous version and extract the entire archive to a new directory. Saved connections carry over. Running simulations can continue during the upgrade. The interface is in Chinese.
+
+[English setup and troubleshooting](https://github.com/hunkman-tt/SimOrb/blob/v1.1.1/README_EN.md)

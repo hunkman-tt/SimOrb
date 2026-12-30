@@ -18,22 +18,22 @@ Start a simulation, switch back to your schematic and check progress without reo
 
 ## Downloads
 
-**v1.1.0** adds a native Linux desktop app, offline local monitoring and automatic SSH reconnection. Both portable builds run as an ordinary user without installing Python. The interface is in Chinese.
+**v1.1.1** fixes a display issue that left some Spectre jobs at 0% with no time estimate. Both Windows and Linux now use Spectre’s own remaining time when available. The portable builds run as an ordinary user without installing Python. The interface is in Chinese.
 
 | Where you work | Package | How it connects |
 | --- | --- | --- |
-| On the Linux server or its VNC desktop | [Linux x86-64](https://github.com/hunkman-tt/SimOrb/releases/download/v1.1.0/SimOrb-1.1.0-linux-x86_64.tar.gz) | Local by default. Works fully offline with no SSH connection. |
-| On a Linux desktop with jobs on another node | [Linux x86-64](https://github.com/hunkman-tt/SimOrb/releases/download/v1.1.0/SimOrb-1.1.0-linux-x86_64.tar.gz) | Configure SSH to the actual compute node. |
-| On Windows 10 or 11 x64 | [Windows x64](https://github.com/hunkman-tt/SimOrb/releases/download/v1.1.0/SimOrb-1.1.0-windows-x86_64.zip) | Monitor a Linux host over SSH. |
+| On the Linux server or its VNC desktop | [Linux x86-64](https://github.com/hunkman-tt/SimOrb/releases/download/v1.1.1/SimOrb-1.1.1-linux-x86_64.tar.gz) | Local by default. Works fully offline with no SSH connection. |
+| On a Linux desktop with jobs on another node | [Linux x86-64](https://github.com/hunkman-tt/SimOrb/releases/download/v1.1.1/SimOrb-1.1.1-linux-x86_64.tar.gz) | Configure SSH to the actual compute node. |
+| On Windows 10 or 11 x64 | [Windows x64](https://github.com/hunkman-tt/SimOrb/releases/download/v1.1.1/SimOrb-1.1.1-windows-x86_64.zip) | Monitor a Linux host over SSH. |
 
-Download [SHA256SUMS.txt](https://github.com/hunkman-tt/SimOrb/releases/download/v1.1.0/SHA256SUMS.txt) alongside your package. Follow local policy when transferring the files to an isolated network. SSH needs a reachable host with Python 3, and works on an intranet without internet access. VNC, license servers and shared storage have their own requirements.
+Download [SHA256SUMS.txt](https://github.com/hunkman-tt/SimOrb/releases/download/v1.1.1/SHA256SUMS.txt) alongside your package. Follow local policy when transferring the files to an isolated network. SSH needs a reachable host with Python 3, and works on an intranet without internet access. VNC, license servers and shared storage have their own requirements.
 
 ## Linux and VNC
 
 Run these commands from the download folder in the target desktop session. Use a fresh directory on a filesystem that permits execution. Keep the extracted tree intact.
 
 ```sh
-pkg=SimOrb-1.1.0-linux-x86_64.tar.gz
+pkg=SimOrb-1.1.1-linux-x86_64.tar.gz
 awk -v name="$pkg" '$2 == name' SHA256SUMS.txt | sha256sum -c - &&
   tar -xzf "$pkg" &&
   cd SimOrb &&
@@ -51,7 +51,7 @@ awk -v name="$pkg" '$2 == name' SHA256SUMS.txt | sha256sum -c - &&
 In PowerShell, compare the hash against the matching ZIP entry before extracting.
 
 ```powershell
-Get-FileHash .\SimOrb-1.1.0-windows-x86_64.zip -Algorithm SHA256
+Get-FileHash .\SimOrb-1.1.1-windows-x86_64.zip -Algorithm SHA256
 Get-Content .\SHA256SUMS.txt
 ```
 
@@ -70,7 +70,7 @@ Open `SimOrb.exe`. The first launch opens connection settings. Use the tray to r
 ![CPU usage thresholds](docs/images/demo_orb_states.png)
 
 - The orb shows total CPU utilization. Blue marks your share and orange marks other load. Click to expand or collapse, drag to snap to an edge, or enable hover and pin the card.
-- The card shows core usage, memory, load and recent trends. Spectre, APS and Maestro workloads can show transient progress, simulation time, step size, estimates and slow-step warnings. The parser handles SI-prefixed percentages. Some stages such as PSS may show only a stage label. Estimates need samples and may change.
+- The card shows core usage, memory, load and recent trends. Spectre, APS and Maestro workloads can show transient progress, simulation time, step size and slow-step warnings. SimOrb reads both `tran: time = …` and `current / stop (progress%)` rows, including SI-prefixed percentages. It uses Spectre’s `time left` from the latest progress row when available. If the field is missing or invalid, SimOrb estimates the remaining time from progress and elapsed time. Some stages such as PSS may show only a stage label.
 - With no relevant EDA jobs, the card shows your active processes, PIDs, threads, CPU and memory. Digital regression pass/fail parsing is outside this release.
 
 <p align="center">
@@ -110,7 +110,7 @@ python -m pytest -q
 python scripts/audit_leaks.py
 ```
 
-Build on Windows with `.\scripts\build_exe.ps1 -MakePortableZip`. On an x86-64 Linux build host with Python 3.11+, pip, curl, Docker, Xvfb and xauth, run `bash scripts/linux/ci.sh "$HOME/simorb-build-1.1.0"` with a new path. The script fetches verified inputs, builds in an offline EL7 container, then tests the extracted archive under Xvfb. Outputs are under `work/out/`. CI builds and checks both archives on main and release tags.
+Build on Windows with `.\scripts\build_exe.ps1 -MakePortableZip`. On an x86-64 Linux build host with Python 3.11+, pip, curl, Docker, Xvfb and xauth, run `bash scripts/linux/ci.sh "$HOME/simorb-build-1.1.1"` with a new path. The script fetches verified inputs, builds in an offline EL7 container, then tests the extracted archive under Xvfb. Outputs are under `work/out/`. CI builds and checks both archives on main and release tags.
 
 Windows uses system fonts by default. An optional local font installer is available via `python scripts/download_fonts.py`. The Linux package includes Noto Sans CJK SC.
 

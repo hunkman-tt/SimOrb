@@ -15,6 +15,9 @@ def test_documented_artifacts_match_version():
         for suffix in ("linux-x86_64.tar.gz", "windows-x86_64.zip"):
             assert f"SimOrb-{__version__}-{suffix}" in text
         assert "SHA256SUMS.txt" in text
+    linux = (dist.ROOT / "scripts/linux/README.md").read_text("utf-8")
+    assert f"SimOrb-{__version__}-linux-x86_64.tar.gz" in linux
+    assert f"/releases/tag/v{__version__}" in linux
 
 
 @pytest.mark.parametrize("name", ["../sample", "/absolute", "a\\b", "a/.wake_port", "a/private.pem",

@@ -18,15 +18,15 @@
 
 ## 下载与选择
 
-**v1.1.0** 新增 Linux 原生桌面版、离线本机采集和 SSH 自动重连。两个平台均提供解压即用的便携包，使用端无需安装 Python 或管理员权限。程序界面为中文。
+**v1.1.1** 修复了部分 Spectre 任务进度停在 0%、剩余时间一直显示“估算中”的问题。Windows 和 Linux 均优先显示 Spectre 给出的剩余时间。两个平台的便携包解压即可使用，无需安装 Python 或管理员权限。程序界面为中文。
 
 | 你的工作环境 | 下载 | 运行方式 |
 | --- | --- | --- |
-| 直接在 Linux 服务器或 VNC 桌面工作，Windows 与服务器隔离 | [Linux x86-64 便携包](https://github.com/hunkman-tt/SimOrb/releases/download/v1.1.0/SimOrb-1.1.0-linux-x86_64.tar.gz) | 默认监控本机，完全离线，不经过 SSH |
-| 在 Linux 登录节点上，需要看看另一台计算节点 | [Linux x86-64 便携包](https://github.com/hunkman-tt/SimOrb/releases/download/v1.1.0/SimOrb-1.1.0-linux-x86_64.tar.gz) | 从右键菜单配置目标节点的 SSH |
-| Windows 10/11 x64 能访问 Linux 服务器 | [Windows x64 便携包](https://github.com/hunkman-tt/SimOrb/releases/download/v1.1.0/SimOrb-1.1.0-windows-x86_64.zip) | Windows 悬浮球通过 SSH 显示 Linux 任务 |
+| 直接在 Linux 服务器或 VNC 桌面工作，Windows 与服务器隔离 | [Linux x86-64 便携包](https://github.com/hunkman-tt/SimOrb/releases/download/v1.1.1/SimOrb-1.1.1-linux-x86_64.tar.gz) | 默认监控本机，完全离线，不经过 SSH |
+| 在 Linux 登录节点上，需要看看另一台计算节点 | [Linux x86-64 便携包](https://github.com/hunkman-tt/SimOrb/releases/download/v1.1.1/SimOrb-1.1.1-linux-x86_64.tar.gz) | 从右键菜单配置目标节点的 SSH |
+| Windows 10/11 x64 能访问 Linux 服务器 | [Windows x64 便携包](https://github.com/hunkman-tt/SimOrb/releases/download/v1.1.1/SimOrb-1.1.1-windows-x86_64.zip) | Windows 悬浮球通过 SSH 显示 Linux 任务 |
 
-同时下载 [SHA256SUMS.txt](https://github.com/hunkman-tt/SimOrb/releases/download/v1.1.0/SHA256SUMS.txt)，在目标机核对后再解压。隔离网络请按单位规定导入文件。SSH 只要求客户端能访问指定节点，远端已有可用的 `python3`，支持纯内网。EDA 许可、共享盘和 VNC 的网络要求由现场环境决定。
+同时下载 [SHA256SUMS.txt](https://github.com/hunkman-tt/SimOrb/releases/download/v1.1.1/SHA256SUMS.txt)，在目标机核对后再解压。隔离网络请按单位规定导入文件。SSH 只要求客户端能访问指定节点，远端已有可用的 `python3`，支持纯内网。EDA 许可、共享盘和 VNC 的网络要求由现场环境决定。
 
 ## 快速开始
 
@@ -35,7 +35,7 @@
 在目标桌面的终端中进入下载目录。选择有执行权限的新目录，保留解压后的完整文件结构。
 
 ```sh
-pkg=SimOrb-1.1.0-linux-x86_64.tar.gz
+pkg=SimOrb-1.1.1-linux-x86_64.tar.gz
 awk -v name="$pkg" '$2 == name' SHA256SUMS.txt | sha256sum -c - &&
   tar -xzf "$pkg" &&
   cd SimOrb &&
@@ -50,7 +50,7 @@ awk -v name="$pkg" '$2 == name' SHA256SUMS.txt | sha256sum -c - &&
 在下载目录打开 PowerShell，核对校验文件中同名 ZIP 的值。
 
 ```powershell
-Get-FileHash .\SimOrb-1.1.0-windows-x86_64.zip -Algorithm SHA256
+Get-FileHash .\SimOrb-1.1.1-windows-x86_64.zip -Algorithm SHA256
 Get-Content .\SHA256SUMS.txt
 ```
 
@@ -70,7 +70,7 @@ Get-Content .\SHA256SUMS.txt
 
 - **悬浮球** 显示整机 CPU 百分比。蓝色表示当前账号的负载，橙色表示其他负载。单击展开或收起，拖动可吸附边缘。可以开启悬停展开并固定卡片。
 - **资源面板** 展示空闲核数、本人占核、内存、负载及近期趋势。Linux 版可在多屏之间拖动，显示器变化时会重新定位。
-- **Spectre / APS / Maestro** 识别任务和扫描点，解析瞬态仿真百分比、仿真时间及步长，处理 `u%`、`m%` 和 `n%` 等量级。进度长时间无变化时提示慢步长。估时需要积累样本，任务数和阶段变化都会影响结果。PSS 等阶段可能只显示阶段名。
+- **Spectre / APS / Maestro** 识别任务和扫描点，支持 `tran: time = …` 和“当前时间 / 终止时间 (进度%)”两种瞬态日志，处理 `u%`、`m%` 和 `n%` 等量级。优先显示最新进度记录中的 `time left`，缺失或格式无效时根据仿真进度和运行时长估算。进度长时间无变化时提示慢步长。PSS 等阶段可能只显示阶段名。
 - **通用进程** 没有可展示的 EDA 任务时，列出当前账号的活跃进程、PID、线程数、占核与内存。不解析数字回归测试的 pass/fail。
 
 <p align="center">
