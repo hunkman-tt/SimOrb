@@ -13,7 +13,7 @@ from typing import Dict, List, Optional, Tuple
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from simorb.config import get_user_fonts_dir
-from simorb.telemetry import JobItem, ServerSnapshot
+from simorb.telemetry import MAX_SIM_JOBS, JobItem, ServerSnapshot
 from simorb.theme import (
     AMBER,
     BAND,
@@ -425,14 +425,18 @@ def _simulation(c: _Canvas, j: JobItem, y: int, height: int) -> None:
     slow, done = j.slow_step, j.stage == "done"
     tone = GREEN if done else WARN if slow else BLUE_TEXT
     known = done or (j.pct is not None and j.stage in ("tran", "tran_init"))
+    compact = known and height < 59
+    title_y = y + (12 if compact else 14)
     right = 392
     if known:
         pct = 100 if done else j.pct
         label = "100%" if done else "<0.1%" if 0 < pct < 0.1 else f"{pct:.1f}%"
-        right = c.text(right, y + 14, label, 12, tone, "mono_b", "right")
+        if j.pct_approx and not done:
+            label = "≈" + label
+        right = c.text(right, title_y, label, 12, tone, "mono_b", "right")
         if j.sim_time_str:
-            right = c.text(right - 10, y + 14, j.sim_time_str, 10, SOFT, "ui", "right", 94)
-        c.bar(18, y + 27, 374, 4.5, pct / 100, GREEN if done else AMBER if slow else BLUE)
+            right = c.text(right - 10, title_y, j.sim_time_str, 10, SOFT, "ui", "right", 94)
+        c.bar(18, title_y + (11 if compact else 13), 374, 4.5, pct / 100, GREEN if done else AMBER if slow else BLUE)
     else:
         phase = j.stage_detail or {"init": "初始化", "pss": "PSS", "dc": "DC", "ac": "AC"}.get(
             j.stage, "运行中"
@@ -445,8 +449,8 @@ def _simulation(c: _Canvas, j: JobItem, y: int, height: int) -> None:
             label = "慢步长"
         right -= 10
         w = c.width(label, 9, "ui_b") + 12
-        c.box(right - w, y + 5, right, y + 23, 5, "#FFF0D6")
-        c.text(right - w + 6, y + 14, label, 9, WARN, "ui_b")
+        c.box(right - w, title_y - 9, right, title_y + 9, 5, "#FFF0D6")
+        c.text(right - w + 6, title_y, label, 9, WARN, "ui_b")
         right -= w
     pid = f"#{j.pid}"
     space = right - c.width(pid, 9) - 31
@@ -457,8 +461,8 @@ def _simulation(c: _Canvas, j: JobItem, y: int, height: int) -> None:
         suffix = mark + point
         if c.width(suffix, 11, "mono_b") < space / 2:
             name = c.fit(base, 11, "mono_b", space - c.width(suffix, 11, "mono_b") - 1) + suffix
-    name_end = c.text(18, y + 14, name, 11, INK, "mono_b", limit=space)
-    c.text(name_end + 5, y + 14, pid, 9, SOFT)
+    name_end = c.text(18, title_y, name, 11, INK, "mono_b", limit=space)
+    c.text(name_end + 5, title_y, pid, 9, SOFT)
     if done:
         tail = "已完成"
     elif j.eta_s is not None:
@@ -468,7 +472,7 @@ def _simulation(c: _Canvas, j: JobItem, y: int, height: int) -> None:
     else:
         tail = "暂无估时"
         tone = SOFT
-    cy = y + height - 14
+    cy = y + height - (12 if compact else 14)
     left = c.text(392, cy, tail, 10, tone, "mono_b" if known else "ui", "right")
     resources = f"{j.cores:.1f} 核   ·   {j.nlwp} 线程   ·   {_fmt_mem_mb(j.rss_mb)}"
     elapsed = f"已用 {fmt_duration(j.elapsed_s)}"
@@ -530,7 +534,7 @@ class TelemetryRenderer:
     ORB_DIAMETER = 56
     DETAIL_CARD_W = 410
     DETAIL_SHADOW_PAD = 10
-    MAX_VISIBLE_JOBS = 6
+    MAX_VISIBLE_JOBS = MAX_SIM_JOBS
     SUPERSAMPLE = 2
 
     def __init__(self, scale: float = 1.0, *, font_path: Optional[Path] = None) -> None:
@@ -638,9 +642,10 @@ class TelemetryRenderer:
         jobs = snap.sim_jobs[: self.MAX_VISIBLE_JOBS] if snap.connected else []
         count = max(len(jobs), snap.total_sim_jobs)
         rows = []
+        progress_height = 51 if len(jobs) > 6 else 59
         for job in jobs:
             process = snap.jobs_mode == "process" or job.kind == "process"
-            height = 59 if job.stage in ("tran", "tran_init", "done") else 47
+            height = progress_height if job.stage in ("tran", "tran_init", "done") else 47
             rows.append((job, process, 43 if process else height))
         y = 319 if jobs else 282 if snap.connected else 56
         pad = self.DETAIL_SHADOW_PAD

@@ -183,6 +183,7 @@ def test_bound_frame_size_by_bytes_and_handle_bad_numbers():
 @pytest.mark.parametrize("row, stage, pct, eta", [
     ("tran: time = 214.9 ns (569 u%), step = 1.224 ns (3.24 u%)", "tran_init", 569e-6, None),
     ("2 ms / 8 ms (25%) time spent: 00:01:00 time left: 00:02:45", "tran", 25, 165),
+    ("Transient Analysis\n......9...\nOpening file: ./output\n...8\ntime left: 00:02:15", "tran", 20, 135),
 ])
 def test_local_eda_sampling_deadline_and_child_reap(tmp_path, monkeypatch, row, stage, pct, eta):
     monkeypatch.setenv("SIMORB_EDA_PLUGIN", "0")

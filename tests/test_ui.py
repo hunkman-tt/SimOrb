@@ -66,6 +66,28 @@ def test_panel_controls_fit_short_screens(mode, scale):
         assert a[2] < b[0] or b[2] < a[0]
 
 
+def test_panel_shows_nine_estimated_jobs(monkeypatch):
+    import json
+    from simorb import renderer
+    from simorb.telemetry import parse_snapshot
+
+    jobs = [dict(pid=i, name="run", pct=30, pct_approx=True, stage="tran", eta_s=60)
+            for i in range(1, 10)]
+    snap = parse_snapshot(json.dumps({"static": {}, "total_pct": 10, "sim_jobs": jobs}))
+    labels = []
+    draw_text = renderer._Canvas.text
+
+    def record(canvas, x, y, text, *args, **kwargs):
+        labels.append(text)
+        return draw_text(canvas, x, y, text, *args, **kwargs)
+
+    monkeypatch.setattr(renderer._Canvas, "text", record)
+    panel = TelemetryRenderer().render_detail(snap, deque(), deque(), 5, True, False, max_height=900)
+    assert panel.image.height <= 900
+    assert labels.count("≈30.0%") == 9
+    assert sum(label.startswith("剩约") for label in labels) == 9
+
+
 def test_only_known_progress_has_a_bar(monkeypatch):
     from simorb import renderer
 

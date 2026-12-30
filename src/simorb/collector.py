@@ -243,10 +243,11 @@ def test_ssh_connection(
     t0 = time.perf_counter()
     try:
         client = open_ssh_client(profile, password=password, passphrase=passphrase, timeout=timeout)
+        # Some login shells remove single quotes from a quoted -c argument.
         probe_cmd = (
             'python3 -I -B -S -c "import signal;signal.alarm(8);import json,os,platform,socket;'
-            'print(json.dumps({\'host\':socket.gethostname(),\'cpus\':os.cpu_count() or 1,'
-            '\'py\':platform.python_version(),\'sys\':platform.system()}))"'
+            'print(json.dumps(dict(host=socket.gethostname(),cpus=os.cpu_count() or 1,'
+            'py=platform.python_version(),sys=platform.system())))"'
         )
         channel = _exec(client, probe_cmd, timeout)
         info = _decode_frame(_frame(channel, 4096, timeout))
@@ -389,7 +390,7 @@ class SSHMetricsCollector:
             raise ValueError("Probe exceeds bootstrap limit")
         eda_flag = "1" if profile.enable_eda_plugin else "0"
         remote_cmd = (
-            f'python3 -I -B -S -u -c "import signal;signal.alarm(25);import base64,os,sys;os.environ[\'SIMORB_EDA_PLUGIN\']=\'{eda_flag}\';'
+            f'python3 -I -B -S -u -c "import signal;signal.alarm(25);import base64,os,sys;os.environ.update(SIMORB_EDA_PLUGIN=str({eda_flag}));'
             'ns={};exec(base64.b64decode(sys.stdin.readline(131072)).decode(),ns,ns)"'
         )
         try:

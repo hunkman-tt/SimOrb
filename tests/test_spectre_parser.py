@@ -114,6 +114,30 @@ class TestSpectreProgressTable:
         assert parse_spectre_tail_text(table + "spectre completes with 0 errors.")["stage"] == "done"
         assert parse_spectre_tail_text("time left: 00:05:30 CPU: 60%")["pct"] is None
 
+    def test_compact_ruler_preserves_split_markers_and_clock(self) -> None:
+        row = ("Transient Analysis\n  ......\r\n9......8...\n"
+               "Opening file: ./output\n...7.\n time spent: 00:00:45\n time left: 00:01:23")
+        res = parse_spectre_tail_text(row, 42)
+        assert res["stage"] == "tran" and res["pct_approx"]
+        assert res["pct"] == pytest.approx(30 + 10 / 7)
+        assert res["eta_s"] == 83 and res["log_mtime"] == 42
+        assert res["sim_time_s"] is None
+        assert parse_spectre_tail_text(row + "\n..")["eta_s"] is None
+        assert parse_spectre_tail_text(row + "\nAC Analysis")["stage"] == "ac"
+        assert parse_spectre_tail_text(row + "\nTransient Analysis\n......9")["pct"] == 10
+        assert parse_spectre_tail_text(row + "\nspectre completes with 0 errors.")["pct"] == 100
+        assert parse_spectre_tail_text(row + "\ntran: time = 4 ms (40 %)")["pct"] == 40
+
+    def test_compact_ruler_truncated_tail_and_last_tick(self) -> None:
+        assert parse_spectre_tail_text("..4......3")["pct"] == 70
+        assert parse_spectre_tail_text("......4")["pct"] is None
+        assert 98 < parse_spectre_tail_text("...2......1......")["pct"] < 100
+
+    @pytest.mark.parametrize("noise", ["...", "......9...7", "1.25", "files......9", "......1", "9......7"])
+    def test_no_spurious_compact_progress(self, noise: str) -> None:
+        assert parse_spectre_tail_text("Transient Analysis\n" + noise)["stage"] == "tran_init"
+        assert parse_spectre_tail_text("DC Analysis\n......9......8")["stage"] == "dc"
+
     def test_probe_prefers_native_eta_and_keeps_estimator_ready(self) -> None:
         # Exercise the remote job mapping on any platform, without reading /proc.
         ns = {"job_cache": {}, "discover_spectre_log": lambda *_: ("spectre.out", "")}
@@ -135,6 +159,12 @@ class TestSpectreProgressTable:
         classic = sample("tran: time = 0.5 ms (50 %)", 50)
         assert 0 < classic["eta_s"] < 100
         assert sample("0.999 ms / 1 ms (99.9%) time left: 00:00:00", 99)["eta_s"] == 0
+        dots = "Transient Analysis\n......9......8"
+        assert sample(dots + " time left: 00:00:00", 100)["eta_s"] == 0
+        assert sample(dots + "\ntime left: 00:01:23", 120)["eta_s"] == 83
+        sparse = sample(dots, 250)
+        assert sparse["pct_approx"] and sparse["eta_s"] == 1000
+        assert not sparse["slow_step"]
 
 
 class TestMaestroAndJobNaming:

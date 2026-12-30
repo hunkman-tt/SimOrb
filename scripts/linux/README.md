@@ -1,10 +1,10 @@
-# SimOrb Linux 1.1.1
+# SimOrb Linux 1.1.2
 
 在启动 VNC 桌面的 Linux 节点上直接查看 CPU、内存和自己的 Spectre 任务。支持 Linux x86-64 的 X11 / VNC 图形会话，默认监控桌面所在的 Linux 主机。便携目录包含 CPython、Tk、Pillow、私有 FreeType、SSH 依赖和 Noto Sans CJK SC。使用普通账号，不需要安装软件、管理员权限或互联网。
 
 ## 从外网下载，在内网运行
 
-从 [SimOrb v1.1.1](https://github.com/hunkman-tt/SimOrb/releases/tag/v1.1.1) 下载 `SimOrb-1.1.1-linux-x86_64.tar.gz` 和 `SHA256SUMS.txt`。只需这两个文件，无需下载源码或 Windows 包。请按所在单位的审批流程导入内网。
+从 [SimOrb v1.1.2](https://github.com/hunkman-tt/SimOrb/releases/tag/v1.1.2) 下载 `SimOrb-1.1.2-linux-x86_64.tar.gz` 和 `SHA256SUMS.txt`。只需这两个文件，无需下载源码或 Windows 包。请按所在单位的审批流程导入内网。
 
 - 已验证 CentOS 7.9 x86-64、glibc 2.17 和 TigerVNC 1.8.0。使用 `uname -m` 和 `getconf GNU_LIBC_VERSION` 检查架构与系统库。旧版发行版能运行应用，并不代表操作系统仍获得安全维护。
 - 在同一个图形会话的终端运行，自检需要 X11。纯 SSH 终端没有桌面时，可将程序放在有桌面的另一台 Linux 机器上，再连接获准访问的计算节点。
@@ -15,7 +15,7 @@
 将获准导入的压缩包与校验清单放在同一目录。选择允许执行且其他用户不可写的位置。解压后保留整个目录和执行权限，程序目录允许只读。
 
 ```sh
-pkg=SimOrb-1.1.1-linux-x86_64.tar.gz
+pkg=SimOrb-1.1.2-linux-x86_64.tar.gz
 awk -v name="$pkg" '$2 == name' SHA256SUMS.txt | sha256sum -c - &&
   tar -xzf "$pkg" &&
   cd SimOrb &&
@@ -67,7 +67,7 @@ awk -v name="$pkg" '$2 == name' SHA256SUMS.txt | sha256sum -c - &&
 - 服务器列表、选中的 SSH 配置和显示偏好保存在 XDG 用户配置目录下的 simorb/settings.json。配置目录不可写时提示仅在当前会话生效。未主动保存时，本机采样和自检不要求配置目录可写。
 - 只读取当前 UID 的进程和符合归属检查的仿真日志。若多人共用同一 Unix 账号，系统无法按实际人员区分。卡片会显示任务名和进程信息，分享画面时请用演示模式。
 - 每次只监控一个来源。切换或暂停时停止旧采集，重新连接会重新积累速度样本。无完整任务清单时隐藏整批 ETA。登录节点与计算节点不同的场景需选择获准访问的执行节点。
-- 本机与 SSH 模式均能读取 Spectre 的 `tran: time = …` 和“当前时间 / 终止时间 (进度%)”两种瞬态记录。面板优先显示最新记录的 `time left`，随日志更新。该字段缺失或无效时，程序根据进度和运行时长估算。
+- 本机与 SSH 模式均能读取 Spectre 的 `tran: time = …`、“当前时间 / 终止时间 (进度%)”和 `......9......8` 三种瞬态记录。面板优先采用最新记录的 `time left`，缺失或无效时根据进度和运行时长估算。点阵进度以 ≈ 标记，刻度之间不提示慢步长。
 
 ## 常见问题
 
@@ -81,7 +81,7 @@ awk -v name="$pkg" '$2 == name' SHA256SUMS.txt | sha256sum -c - &&
 
 ## 构建与验收
 
-仅构建机需要联网准备依赖。源码根目录运行 `bash scripts/linux/ci.sh "$HOME/simorb-build-1.1.1"`，目标路径须尚不存在。构建机需具备 Linux x86-64、Python 3.11+、pip、curl、Docker、Xvfb 和 xauth。脚本验证固定的 EL7 环境与 RPM、解释器、源码、字体和许可证摘要，之后在无网络的容器里以普通用户打包，在容器外用 Xvfb 验证。产物位于指定路径的 `work/out/`。
+仅构建机需要联网准备依赖。源码根目录运行 `bash scripts/linux/ci.sh "$HOME/simorb-build-1.1.2"`，目标路径须尚不存在。构建机需具备 Linux x86-64、Python 3.11+、pip、curl、Docker、Xvfb 和 xauth。脚本验证固定的 EL7 环境与 RPM、解释器、源码、字体和许可证摘要，之后在无网络的容器里以普通用户打包，在容器外用 Xvfb 验证。产物位于指定路径的 `work/out/`。
 
 离线输入目录还需包含对应 EL7 GCC 运行库的 COPYING3 和 COPYING.RUNTIME，以及 zlib.txt、README 和 README-turbo.txt。脚本核对输入摘要后才构建。
 

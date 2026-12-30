@@ -132,7 +132,8 @@ def test_frame_limits():
         ssh._frame(channel, timeout=0)
 
 
-@pytest.mark.parametrize("extra", [{"load": ["nan"]}, {"total_pct": 101}, {"sim_jobs": [{}] * 9},
+@pytest.mark.parametrize("extra", [{"load": ["nan"]}, {"total_pct": 101}, {"sim_jobs": [{}] * 10},
+                                   {"load": [0] * 9},
                                    {"static": {"hostname": "x" * 257}}, {"total_pct": float("inf")}])
 def test_bad_snapshots(extra):
     collector = ssh.SSHMetricsCollector(config.AppConfig(), lambda snap: None)

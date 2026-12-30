@@ -19,7 +19,7 @@ from simorb.linux_windows import Windows
 from simorb.linux_x11 import Surface, Tray, X11, bands, pixels
 from simorb.probe import REMOTE_PROBE_PY
 from simorb.renderer import TelemetryRenderer
-from simorb.telemetry import ServerSnapshot
+from simorb.telemetry import MAX_SIM_JOBS, ServerSnapshot
 
 ORB = (74, 74)
 PRIMARY = Screen("0" * 16, 0, 0, 1024, 768)
@@ -31,7 +31,7 @@ def test_low_cpu_high_rss_does_not_abort_shared_probe():
     code = REMOTE_PROBE_PY
     procs = {1: ("bash", 12, 1, 1, 99), 2: ("solver", 12, 1, 1, 80),
              3: ("small", 12, 1, 1, 79)}
-    ns = dict(time=time, prev_t=0, prev_busy=0, prev_total=0, prev_iow=0,
+    ns = dict(time=time, MAX_SIM_JOBS=MAX_SIM_JOBS, prev_t=0, prev_busy=0, prev_total=0, prev_iow=0,
               prev_procs=procs, HZ=100, logical_cpus=4, ENABLE_EDA=True,
               static_info={}, job_cache={}, read_cpu_stat=lambda: (1, 4, 0),
               read_my_procs=lambda: procs, read_uptime=lambda: 100,

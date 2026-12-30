@@ -8,6 +8,8 @@ import collections
 import re
 from typing import Deque, Dict, List, NamedTuple, Optional, Tuple
 
+MAX_SIM_JOBS = 9
+
 SI_SCALE: Dict[str, float] = {
     "": 1.0,
     "m": 1e-3,
@@ -43,6 +45,10 @@ RE_TIME_LEFT = re.compile(
     r"\btime\s+left\s*:\s*(\d{1,6}):([0-5]\d):([0-5]\d)(?=\s|$|[,;|])", re.I
 )
 RE_TIME_CONTINUATION = re.compile(r"^\s*time\s+(?:spent|left)\s*:", re.I)
+# Compact annotation counts *down* at each decile. The last tick is completion.
+_TICKS_PER_DECILE = 7
+_DOT_RULER = "".join("......" + str(n) for n in range(9, 0, -1)) + "......"
+_DOT_FRAGMENT = re.compile(r"^\s*([.1-9]+)(?:\s+time\s+(?:spent|left)\s*:.*)?\s*$", re.I)
 RE_PSS_ITER = re.compile(r"pss:\s*.*?(?:iteration|iter)\s*[=:#]?\s*(\d+)", re.I)
 RE_HB_ITER = re.compile(r"\bhb:\s*.*?(?:iteration|iter)\s*[=:#]?\s*(\d+)", re.I)
 RE_ANALYSIS_HDR = re.compile(
@@ -162,6 +168,35 @@ def _time_left_s(lines: List[str], idx: int) -> Optional[int]:
     return None
 
 
+def _compact_progress(lines: List[str], start: int, log_mtime: float) -> Optional[Dict[str, object]]:
+    """Reassemble a transient ruler split by newlines and file-open messages."""
+    parts = []
+    last = None
+    for pos in range(start, len(lines)):
+        fragment = _DOT_FRAGMENT.match(lines[pos])
+        if fragment:
+            parts.append(fragment.group(1))
+            last = pos
+    marks = "".join(parts)
+    # Require a landmark, so ellipses and runs of punctuation are not progress.
+    if last is None or not any(ch.isdigit() for ch in marks):
+        return None
+    offset = _DOT_RULER.find(marks)
+    if offset < 0 or (offset and start):
+        return None
+    # A 10 KiB tail may start partway through a ruler. Without a transient
+    # header require two correctly spaced, consecutive descending landmarks.
+    if not start and sum(ch.isdigit() for ch in marks) < 2:
+        return None
+    return {
+        "stage": "tran", "stage_detail": "瞬态仿真",
+        "pct": (offset + len(marks)) * 10.0 / _TICKS_PER_DECILE,
+        "pct_approx": True, "eta_s": _time_left_s(lines, last),
+        "sim_time_s": None, "t_stop_s": None, "step_s": None,
+        "step_pct": None, "log_mtime": log_mtime,
+    }
+
+
 def parse_spectre_tail_text(chunk: str, log_mtime: float = 0.0) -> Dict[str, object]:
     """Parse the trailing chunk (<=10 KB) of a ``spectre.out`` log."""
     lines = chunk.splitlines()
@@ -172,7 +207,12 @@ def parse_spectre_tail_text(chunk: str, log_mtime: float = 0.0) -> Dict[str, obj
         tran_match = RE_TRAN_TABLE.match(line) or RE_TRAN.search(line)
         if tran_match:
             break
-        if RE_ANALYSIS_HDR.search(line) or RE_PSS_ITER.search(line) or RE_HB_ITER.search(line):
+        header = RE_ANALYSIS_HDR.match(line)
+        if header and header.group(1).lower().startswith("transient"):
+            compact = _compact_progress(lines, idx + 1, log_mtime)
+            if compact:
+                return compact
+        if header or RE_PSS_ITER.search(line) or RE_HB_ITER.search(line):
             break
         if RE_COMPLETES.search(line):
             return {
@@ -185,6 +225,10 @@ def parse_spectre_tail_text(chunk: str, log_mtime: float = 0.0) -> Dict[str, obj
                 "step_pct": None,
                 "log_mtime": log_mtime,
             }
+    else:
+        compact = _compact_progress(lines, 0, log_mtime)
+        if compact:
+            return compact
 
     if tran_match is not None:
         step_s = None

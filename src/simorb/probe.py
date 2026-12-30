@@ -334,6 +334,12 @@ def update_sim_job(pid, comm, starttime, pcores, nlwp, rss_mb, elapsed_s, now_mo
     if stage == 'done':
         st['estimator'] = HybridETAEstimator()
         eta_s = 0.0
+    elif parsed.get('pct_approx'):
+        # Compact marks can be minutes apart. Use the overall rate, since
+        # a quiet 90 s window is normal and does not indicate a slow step.
+        eta_s = parsed.get('eta_s')
+        if eta_s is None and pct > 0 and elapsed_s > 0:
+            eta_s = elapsed_s * (100.0 - pct) / pct
     elif pct is not None and stage in ('tran', 'tran_init'):
         # Keep the fallback rate and stall history warm even when Spectre supplies an ETA.
         result = st['estimator'].update(pct, elapsed_s, pcores, now_mono)
@@ -354,6 +360,7 @@ def update_sim_job(pid, comm, starttime, pcores, nlwp, rss_mb, elapsed_s, now_mo
         'elapsed_s': round(elapsed_s, 1),
         'stage': stage,
         'stage_detail': stage_detail,
+        'pct_approx': parsed.get('pct_approx', False),
         'pct': pct,
         'sim_time_str': sim_time_str,
         'step_str': step_str,
@@ -514,7 +521,7 @@ def sample_once():
             'batch_eta_s': round(batch_eta_s, 1) if batch_eta_s is not None else None,
             'total_sim_jobs': len(active_items),
         },
-        'sim_jobs': active_items[:8],
+        'sim_jobs': active_items[:MAX_SIM_JOBS],
     }
 
 

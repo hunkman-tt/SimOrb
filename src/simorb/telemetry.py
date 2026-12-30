@@ -7,6 +7,8 @@ import time
 from dataclasses import dataclass, field
 from typing import List, Optional
 
+from simorb.spectre_parser import MAX_SIM_JOBS
+
 FRAME_LIMIT = 65536
 
 
@@ -29,6 +31,7 @@ class JobItem:
     step_str: str = ""
     slow_step: bool = False
     eta_s: Optional[float] = None
+    pct_approx: bool = False
 
 
 # Backwards-friendly alias
@@ -95,7 +98,7 @@ def decode_frame(raw):
                 validate(key, depth + 1)
                 validate(value, depth + 1)
         elif isinstance(item, list):
-            if len(item) > 8:
+            if len(item) > (MAX_SIM_JOBS if item is obj.get("sim_jobs") else 8):
                 raise ValueError("Oversize list")
             for value in item:
                 validate(value, depth + 1)
@@ -175,6 +178,7 @@ def parse_snapshot(raw_line: str, *, host: str = "", label: str = "", username: 
             step_str=str(p.get("step_str", "")),
             slow_step=bool(p.get("slow_step", False)),
             eta_s=float(p["eta_s"]) if p.get("eta_s") is not None else None,
+            pct_approx=bool(p.get("pct_approx", False)),
         )
         for p in d.get("sim_jobs", [])
     ]
